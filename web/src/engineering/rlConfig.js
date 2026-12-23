@@ -146,7 +146,17 @@ export function buildRlConfig(options) {
         const [jLo, jHi] = lowerUpperForJoint(name, jointNames, model);
 
         let kp = null, kd = null, fActual = null, kdCrit = null;
-        if (fN !== null && positive(fN)) {
+        let zetaEff = zeta;
+        let fNDisplay = fN;
+        const override = options.pdOverride?.[name];
+        if (override && positive(override.kp) && positive(override.kd)) {
+            // direct PD input: kp is the anchor, kd is taken as given
+            kp = override.kp; kd = override.kd;
+            const back = solveBandwidth(jTotal, kp);
+            fActual = back.fN; kdCrit = back.kdCrit;
+            fNDisplay = positive(override.f_n) ? override.f_n : fActual;
+            zetaEff = kd / (2 * Math.sqrt(kp * jTotal));
+        } else if (fN !== null && positive(fN)) {
             const res = computeKpKd(jTotal, fN, zeta);
             kp = res.kp; kd = res.kd;
             const back = solveBandwidth(jTotal, kp);
@@ -176,9 +186,9 @@ export function buildRlConfig(options) {
             arm,
             j_load: jLoad,
             j_total: jTotal,
-            f_n: fN,
+            f_n: fNDisplay,
             f_n_actual: fActual,
-            zeta,
+            zeta: zetaEff,
             kd_crit: kdCrit,
             kp,
             kd,

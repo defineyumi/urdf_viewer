@@ -53,10 +53,11 @@ cd /home/cjl/urdf_viewer/web
 
 #### 2) PD 与训练配置
 
-- 按关节组（髋滚转 / 髋俯仰 / 膝 / 轮）输入目标带宽 `f_n`（留空则使用「整定目标」
-  里的实测带宽）；按当前 3D 姿态从 URDF 计算 `J_load`，配合模组 `J_rotor·N²` 得到
-  `J_total`，按
-  `Kp = J_total·(2πf_n)²`、`Kd = 2ζ·J_total·(2πf_n)` 计算增益。
+- 按关节组（髋滚转 / 髋俯仰 / 膝 / 轮）的 PD 表填写任一项，三项互相联动：
+  - 填 `f_n`：`Kp = J_total·(2πf_n)²`、`Kd = 2ζ·J_total·(2πf_n)`；
+  - 填 `kp`：`f_n = √(kp/J_total)/(2π)`、`Kd = 2ζ·√(kp·J_total)`；
+  - 再填 `kd`：保留该 `kp`，并显示由 `kd/(2√(kp·J_total))` 得到的实际 ζ。
+  其中 `J_total = J_rotor·N² + J_load(URDF 当前姿态)`，默认 ζ 取「整定」里的阻尼比。
 - `action_scale` 直接填经验值（默认 0.25 / 髋滚转 0.125，可配 `hip_reduction`、`clip_actions`），
   结果表展示「每单位 action 力矩 = kp·action_scale」与「饱和误差 = tau_limit/kp」。
 - 软限位与奖励基准：`soft_dof_pos_limit`、`soft_torque_limit`、`base_height_target_normal`、

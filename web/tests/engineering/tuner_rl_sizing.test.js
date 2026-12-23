@@ -166,6 +166,31 @@ test('buildRlConfig produces Lite3 defaults, action scale diagnostics and deploy
     assert.equal(rows.length, 3);
 });
 
+test('buildRlConfig supports direct kp/kd input (override) and derives f_n / zeta', () => {
+    const pkg = lite3Package();
+    const cfg = buildRlConfig({
+        package: pkg,
+        model,
+        perGroup,
+        targetHeight: 0.35,
+        pdOverride: { '膝': { kp: 30, kd: 1 } },
+        selectBandwidth: { '髋滚转': 6, '髋俯仰': 8 }
+    });
+    const knee = cfg.groups.find(g => g.name === '膝');
+    assert.ok(knee, 'knee group should be present');
+    assert.ok(Math.abs(knee.kp - 30) < 1e-9);
+    assert.ok(Math.abs(knee.kd - 1) < 1e-9);
+    // f_n = sqrt(kp / J_total) / 2π ; J_total = 0.074076 + 0.004057 = 0.078134
+    const expectF = Math.sqrt(30 / knee.j_total) / (2 * Math.PI);
+    assert.ok(Math.abs(knee.f_n - expectF) < 1e-9, `f_n=${knee.f_n} expect=${expectF}`);
+    const expectZeta = 1 / (2 * Math.sqrt(30 * knee.j_total));
+    assert.ok(Math.abs(knee.zeta - expectZeta) < 1e-9, `zeta=${knee.zeta}`);
+    // other groups still use bandwidth input
+    const pitch = cfg.groups.find(g => g.name === '髋俯仰');
+    assert.ok(pitch && pitch.f_n === 8);
+    assert.ok(cfg.snippet.includes("'膝': 30"));
+});
+
 test('URDF wheel detection gates wheel checks, tuning and sizing', () => {
     assert.equal(hasWheel(model), false); // Lite3: no wheels
     const m20 = parseUrdf(readFileSync(new URL('../fixtures/engineering/M20.urdf', import.meta.url), 'utf8'));

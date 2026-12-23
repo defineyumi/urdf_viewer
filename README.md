@@ -33,7 +33,7 @@ cd web
      自动反算 `HipY/Knee` 关节角并应用到 3D，输出 `base_height_target_normal` /
      `clearance_height_target`；关节面板支持单个 / 分组控制，并可在「复制」按钮复制
      `default_joint_angles` 等默认姿态片段
-  2. **PD 与训练配置**：按 `J_total = J_rotor·N² + J_load(URDF 当前姿态)` 整定 `Kp/Kd`；
+  2. **PD 与训练配置**：按 `J_total = J_rotor·N² + J_load(URDF 当前姿态)` 在 f_n / kp / kd 之间互相换算整定；
      `action_scale`、软限位、
      奖励基准、CANMIT 量化后的部署 kp/kd 整型与 `neutral_` 同步提示，一键生成配置片段
   3. **电机反推**：由整机质量/几何/台阶/斜坡/车速等性能要求反推关节侧与电机侧扭矩/转速/功率需求、

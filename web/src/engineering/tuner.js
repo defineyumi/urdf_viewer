@@ -83,11 +83,11 @@ function limText(value, unit) {
     return value !== null && value !== undefined ? `${value.toFixed(1)} ${unit}` : '未提供';
 }
 
-function criticalFrequencies(jTotal, t, proto) {
+function criticalFrequencies(jTotal, t, proto, zeta = t.zeta) {
     const lo = t.f_n_min, hi = t.f_n_max;
     if (lo === null || hi === null || hi < lo) return [];
     const out = [];
-    for (const fLim of rangeLimitFrequencies(jTotal, t.zeta, proto.kp_range, proto.kd_range)) {
+    for (const fLim of rangeLimitFrequencies(jTotal, zeta, proto.kp_range, proto.kd_range)) {
         if (fLim !== null && lo - 1e-9 <= fLim && fLim <= hi + 1e-9) out.push(fLim);
     }
     return out;
@@ -232,17 +232,18 @@ export function tune(pkg, options = {}) {
         const jTotal = arm + jLoad;
         const lim = limitsFor(tag, j, w);
         const measured = measuredFn(t, name);
-        const critical = criticalFrequencies(jTotal, t, proto);
+        const zeta = positive(options.zetaByGroup?.[name]) ?? t.zeta;
+        const critical = criticalFrequencies(jTotal, t, proto, zeta);
         let points = sweepPoints.slice();
         if (measured !== null) points = insertPoint(points, measured);
         for (const fLim of critical) points = insertPoint(points, fLim);
         for (const fN of points) {
             const isMeasured = measured !== null && Math.abs(fN - measured) < 1e-6;
             const isCritical = !isMeasured && critical.some(fLim => Math.abs(fN - fLim) < 1e-6);
-            out.sweeps.push(sweepRow(name, jTotal, jLoad, fN, t.zeta, proto, isMeasured, isCritical));
+            out.sweeps.push(sweepRow(name, jTotal, jLoad, fN, zeta, proto, isMeasured, isCritical));
         }
         if (measured === null) continue;
-        const { kp, kd, omegaN } = computeKpKd(jTotal, measured, t.zeta);
+        const { kp, kd, omegaN } = computeKpKd(jTotal, measured, zeta);
         const { fN: fActual, kdCrit } = solveBandwidth(jTotal, kp);
         const kpQ = quantize(kp, proto.kp_bits, proto.kp_range);
         const kdQ = quantize(kd, proto.kd_bits, proto.kd_range);
@@ -250,7 +251,7 @@ export function tune(pkg, options = {}) {
         const { fN: fApparent } = solveBandwidth(arm, armOnly.kp);
         out.groups.push({
             name, N: mod.N, j_rotor: mod.j_rotor, arm, j_load: jLoad, j_total: jTotal,
-            f_n_target: measured, zeta: t.zeta, kp, kd, omega_n: omegaN,
+            f_n_target: measured, zeta, kp, kd, omega_n: omegaN,
             f_n_actual: fActual, kd_crit: kdCrit,
             kp_lsb: kpQ.lsb, kd_lsb: kdQ.lsb, kp_quant: kpQ.code, kd_quant: kdQ.code,
             kp_over: kpQ.over, kd_over: kdQ.over, kp_err: kpQ.err, kd_err: kdQ.err,
@@ -296,7 +297,11 @@ export function tuningChecks(pkg, tuned) {
         const ok = use.filter(r => !(r.kp_over || r.kd_over));
         const over = use.filter(r => r.kp_over || r.kd_over);
         const span = `${Math.min(...rowsFor.map(r => r.f_n)).toFixed(1)}–${Math.max(...rowsFor.map(r => r.f_n)).toFixed(1)} Hz`;
-        const [fLim, limLabel] = tightestLimit(rowsFor[0].j_total, tuning.zeta, proto);
+        const row0 = rowsFor[0];
+        const rowZeta = row0.kp > 0 && row0.j_total > 0
+            ? row0.kd / (2 * Math.sqrt(row0.kp * row0.j_total))
+            : tuning.zeta;
+        const [fLim, limLabel] = tightestLimit(row0.j_total, rowZeta, proto);
         const limitTxt = fLim !== null ? `（解析上限 ${fLim.toFixed(2)} Hz，受 ${limLabel} 限制）` : '';
         if (!ok.length) {
             rows.push({

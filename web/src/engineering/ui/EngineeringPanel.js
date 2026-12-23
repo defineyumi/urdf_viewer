@@ -67,6 +67,15 @@ function numOrNull(value) {
     return Number.isFinite(n) ? n : null;
 }
 
+function positiveNum(value) {
+    const n = numOrNull(value);
+    return n !== null && n > 0 ? n : null;
+}
+
+function emptyPdState() {
+    return { source: null, f_n: null, kp: null, kd: null };
+}
+
 function getPath(obj, path) {
     return path.split('.').reduce((acc, k) => (acc === null || acc === undefined ? acc : acc[k]), obj);
 }
@@ -177,7 +186,12 @@ export class EngineeringPanel {
             stepHeight: 0.2,
             clearanceMargin: 0.03,
             legGroundHeights: {},
-            fNByGroup: { '髋滚转': null, '髋俯仰': null, '膝': null, '轮': null },
+            pdByGroup: {
+                '髋滚转': emptyPdState(),
+                '髋俯仰': emptyPdState(),
+                '膝': emptyPdState(),
+                '轮': emptyPdState()
+            },
             actionMode: 'manual',
             actionRange: 1.0,
             manualDefault: 0.25,
@@ -205,7 +219,23 @@ export class EngineeringPanel {
             if (!raw) return;
             const data = JSON.parse(raw);
             if (data.package) this.pkg = packageFromDict(data.package);
-            if (data.opts) this.opts = { ...this.defaultOpts(), ...data.opts, fNByGroup: { ...this.defaultOpts().fNByGroup, ...(data.opts.fNByGroup || {}) }, legGroundHeights: { ...(data.opts.legGroundHeights || {}) } };
+            if (data.opts) {
+                const base = this.defaultOpts();
+                const saved = data.opts || {};
+                const pdByGroup = { ...base.pdByGroup };
+                for (const [g, st] of Object.entries(saved.pdByGroup || {})) {
+                    if (st && typeof st === 'object') pdByGroup[g] = { ...emptyPdState(), ...st };
+                }
+                // legacy state stored only f_n values
+                for (const [g, v] of Object.entries(saved.fNByGroup || {})) {
+                    if (positiveNum(v) !== null && !pdByGroup[g]?.source) {
+                        pdByGroup[g] = { source: 'fn', f_n: Number(v), kp: null, kd: null };
+                    }
+                }
+                const merged = { ...base, ...saved, pdByGroup, legGroundHeights: { ...base.legGroundHeights, ...(saved.legGroundHeights || {}) } };
+                delete merged.fNByGroup;
+                this.opts = merged;
+            }
             if (data.tab) this.tab = data.tab;
         } catch (err) {
             console.warn('[engineering] restore state failed', err);
@@ -304,6 +334,7 @@ export class EngineeringPanel {
         root.addEventListener('change', (e) => {
             const target = e.target;
             if (target.dataset.pkg) { this.onParamChanged(target); return; }
+            if (target.dataset.pd) { this.onPdChanged(target); return; }
             if (target.dataset.opt) { this.onOptChanged(target); return; }
             if (target.dataset.selectOpt) { this.onSelectOptChanged(target); return; }
             if (target.dataset.legGround) { this.onLegGroundChanged(target); return; }
@@ -342,14 +373,89 @@ export class EngineeringPanel {
     applyOptInput(input) {
         const path = input.dataset.opt;
         const value = opt(input.value);
-        if (path.startsWith('fNByGroup.')) {
-            const group = path.slice('fNByGroup.'.length);
-            this.opts.fNByGroup[group] = value;
-        } else {
-            this.opts[path] = value;
-        }
+        this.opts[path] = value;
         this.saveState();
         this.invalidateResults();
+    }
+
+    /**
+     * PD inputs are linked per group: editing f_n derives kp/kd, editing kp
+     * derives kd (from zeta) and f_n, editing kd keeps kp and shows the
+     * resulting damping ratio.
+     */
+    onPdChanged(input) {
+        const [group, field] = String(input.dataset.pd || '').split('.');
+        if (!group || !field) return;
+        this.opts.pdByGroup = { ...(this.opts.pdByGroup || {}) };
+        const st = { ...emptyPdState(), ...(this.opts.pdByGroup[group] || {}) };
+        const value = positiveNum(input.value);
+        if (field === 'f_n') {
+            st.f_n = value;
+            st.kp = null;
+            st.kd = null;
+            st.source = value !== null ? 'fn' : null;
+        } else if (field === 'kp') {
+            st.kp = value;
+            st.kd = null;
+            st.source = value !== null ? 'kp' : null;
+        } else if (field === 'kd') {
+            st.kd = value;
+            st.source = value !== null ? 'kd' : null;
+        }
+        this.opts.pdByGroup[group] = st;
+        this.saveState();
+        this.invalidateResults();
+        this.renderActiveTab();
+    }
+
+    computeGroupJTotals() {
+        const out = {};
+        const inertia = this.computeInertia();
+        const perGroup = inertia.perGroup || {};
+        for (const g of GROUPS) {
+            const jLoad = perGroup[g];
+            if (jLoad === undefined || jLoad === null) continue;
+            const mod = g === '轮' ? this.pkg.wheel : this.pkg.joint;
+            const jr = positiveNum(mod.j_rotor);
+            const N = positiveNum(mod.N);
+            if (jr === null || N === null) continue;
+            const arm = jr * N * N;
+            out[g] = { jTotal: arm + jLoad, arm, jLoad };
+        }
+        return out;
+    }
+
+    resolveGroupPd(group, jTotals = null) {
+        const st = { ...emptyPdState(), ...(this.opts.pdByGroup?.[group] || {}) };
+        const zeta0 = numOrNull(this.pkg.tuning?.zeta) ?? 0.7;
+        const jt = jTotals?.[group]?.jTotal ?? null;
+        const twoPi = 2 * Math.PI;
+        if (st.source === 'kp' && positiveNum(st.kp) !== null) {
+            const kp = Number(st.kp);
+            const f_n = jt ? Math.sqrt(kp / jt) / twoPi : null;
+            const kd = jt ? 2 * zeta0 * Math.sqrt(kp * jt) : null;
+            return { source: 'kp', f_n, kp, kd, jTotal: jt, zeta: zeta0 };
+        }
+        if (st.source === 'kd' && positiveNum(st.kd) !== null) {
+            const kd = Number(st.kd);
+            let kp = positiveNum(st.kp);
+            if (kp === null && positiveNum(st.f_n) !== null && jt) {
+                kp = jt * (twoPi * st.f_n) ** 2;
+            }
+            if (kp === null && jt) {
+                kp = kd * kd / (4 * zeta0 * zeta0 * jt);
+            }
+            const f_n = (kp !== null && jt) ? Math.sqrt(kp / jt) / twoPi : null;
+            const zeta = (kp !== null && jt) ? kd / (2 * Math.sqrt(kp * jt)) : zeta0;
+            return { source: 'kd', f_n, kp, kd, jTotal: jt, zeta };
+        }
+        if (positiveNum(st.f_n) !== null) {
+            const f_n = Number(st.f_n);
+            const kp = jt ? jt * (twoPi * f_n) ** 2 : null;
+            const kd = jt ? 2 * zeta0 * jt * twoPi * f_n : null;
+            return { source: 'fn', f_n, kp, kd, jTotal: jt, zeta: zeta0 };
+        }
+        return { source: st.source, f_n: null, kp: null, kd: null, jTotal: jt, zeta: zeta0 };
     }
 
     onOptChanged(input) {
@@ -704,13 +810,24 @@ export class EngineeringPanel {
 
     // ---- RL tab ----
     renderRlTab() {
-        const f = this.opts.fNByGroup || {};
-        const placeholderFor = (group) => {
-            const measured = this.pkg.tuning?.[{ '髋滚转': 'f_n_hip_roll', '髋俯仰': 'f_n_hip_pitch', '膝': 'f_n_knee', '轮': 'f_n_wheel' }[group]];
-            return measured !== null && measured !== undefined ? String(measured) : '未指定';
-        };
         const rlGroups = this.showWheelModule() ? GROUPS : GROUPS.filter(g => g !== '轮');
-        const fNInputs = rlGroups.map(g => `<label>${g} f_n (Hz) <input type="number" step="0.5" data-opt="fNByGroup.${g}" value="${f[g] ?? ''}" placeholder="${esc(placeholderFor(g))}"></label>`).join('');
+        const jTotals = this.computeGroupJTotals();
+        const resolved = {};
+        for (const g of rlGroups) resolved[g] = this.resolveGroupPd(g, jTotals);
+        const pdRows = rlGroups.map(g => {
+            const r = resolved[g];
+            const cell = (field, step, val, digits) => `<td><input type="number" step="${step}" data-pd="${g}.${field}" ` +
+                `value="${val !== null && val !== undefined ? fmt(val, digits) : ''}" placeholder="—"></td>`;
+            return `<tr><td>${g}</td>` +
+                cell('f_n', 0.5, r.f_n, 3) +
+                cell('kp', 0.5, r.kp, 2) +
+                cell('kd', 0.05, r.kd, 3) +
+                `<td>${r.kp !== null && r.kd !== null ? fmt(r.zeta, 3) : '—'}</td>` +
+                `<td>${r.jTotal !== null ? fmt(r.jTotal, 5) : '—'}</td></tr>`;
+        }).join('');
+        const pdTable = `<div class="eng-table-wrap"><table class="eng-table eng-pd-table">` +
+            `<thead><tr><th>关节组</th><th>f_n (Hz)</th><th>kp</th><th>kd</th><th>ζ</th><th>J_total (kg·m²)</th></tr></thead>` +
+            `<tbody>${pdRows}</tbody></table></div>`;
         const cfg = this.computeRl();
         const rows = cfg ? rlSummaryRows(cfg).map(r => [r['关节组'], r['kp'], r['kd'], r['kd/kp'], r['f_n (Hz)'], r['J_total (kg·m²)'], r['action_scale'], r['饱和误差 (rad)'], r['每 action 力矩'], r['部署 kp/kd 整型']]) : [];
         const warnHtml = cfg && cfg.warnings.length
@@ -720,8 +837,8 @@ export class EngineeringPanel {
         const headers = ['关节组', 'kp', 'kd', 'kd/kp', 'f_n (Hz)', 'J_total (kg·m²)', 'action_scale', '饱和误差 (rad)', '每 action 力矩', '部署 kp/kd 整型'];
         return `
         <div class="eng-sec">
-            <h4>计算输入（目标带宽与缩放参数）</h4>
-            <div class="eng-row">${fNInputs}</div>
+            <h4>计算输入（PD / 目标带宽，二选一填写）</h4>
+            ${pdTable}
             <div class="eng-row">
                 <label>手动值（${this.showWheelModule() ? '髋俯仰/膝/轮' : '髋俯仰/膝'}） <input type="number" step="0.01" data-opt="manualDefault" value="${this.opts.manualDefault ?? ''}"></label>
                 <label>手动值（髋滚转） <input type="number" step="0.01" data-opt="hipRollManual" value="${this.opts.hipRollManual ?? ''}"></label>
@@ -757,10 +874,16 @@ export class EngineeringPanel {
     computeRl() {
         const pose = this.getCurrentPose();
         const inertia = this.computeInertia(pose);
+        const jTotals = this.computeGroupJTotals();
         const selectBandwidth = {};
+        const pdOverride = {};
         for (const g of GROUPS) {
-            const v = this.opts.fNByGroup?.[g];
-            if (v !== null && v !== undefined && Number.isFinite(v) && v > 0) selectBandwidth[g] = v;
+            const r = this.resolveGroupPd(g, jTotals);
+            if (positiveNum(r.kp) !== null && positiveNum(r.kd) !== null) {
+                pdOverride[g] = { kp: r.kp, kd: r.kd, f_n: r.f_n };
+            } else if (positiveNum(r.f_n) !== null) {
+                selectBandwidth[g] = r.f_n;
+            }
         }
         try {
             const cfg = buildRlConfig({
@@ -773,6 +896,7 @@ export class EngineeringPanel {
                 clearanceMargin: numOrNull(this.opts.clearanceMargin) ?? 0.03,
                 legGroundHeights: this.cleanLegGround(),
                 selectBandwidth,
+                pdOverride,
                 actionScale: {
                     mode: 'manual',
                     manualDefault: numOrNull(this.opts.manualDefault) ?? 0.25,
@@ -868,18 +992,31 @@ export class EngineeringPanel {
     }
 
     // ---- report tab ----
+    resolvedZetaByGroup() {
+        const out = {};
+        const jTotals = this.computeGroupJTotals();
+        for (const g of GROUPS) {
+            const r = this.resolveGroupPd(g, jTotals);
+            if (positiveNum(r.kp) !== null && positiveNum(r.kd) !== null) out[g] = Number(r.zeta.toFixed(4));
+        }
+        return out;
+    }
+
     syncTuningFromOptions() {
         const map = { '髋滚转': 'f_n_hip_roll', '髋俯仰': 'f_n_hip_pitch', '膝': 'f_n_knee', '轮': 'f_n_wheel' };
-        const tuning = this.pkg.tuning || {};
+        const tuning = { ...(this.pkg.tuning || {}) };
+        const jTotals = this.computeGroupJTotals();
         for (const [group, key] of Object.entries(map)) {
-            const v = this.opts.fNByGroup?.[group];
-            tuning[key] = Number.isFinite(v) && v > 0 ? v : null;
+            const r = this.resolveGroupPd(group, jTotals);
+            tuning[key] = positiveNum(r.f_n) !== null ? Number(r.f_n.toFixed(4)) : null;
         }
+        if (numOrNull(tuning.zeta) === null) tuning.zeta = 0.7;
         this.pkg.tuning = tuning;
     }
 
     renderReportTab() {
         this.syncTuningFromOptions();
+        const zetaByGroup = this.resolvedZetaByGroup();
         const hasWheel = this.showWheelModule();
         const report = this.lastReport || runChecks(this.pkg, { hasWheel });
         if (!this.lastReport) this.lastReport = report;
@@ -891,7 +1028,8 @@ export class EngineeringPanel {
                 inertiaOk: Boolean(inertia.perGroup),
                 message: inertia.message,
                 urdfPath: this.fileName || null,
-                hasWheel
+                hasWheel,
+                zetaByGroup
             });
             this.lastTuned = tuned;
         }

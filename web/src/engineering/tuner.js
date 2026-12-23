@@ -188,7 +188,9 @@ function deployRows(tuned) {
  */
 export function tune(pkg, options = {}) {
     const j = pkg.joint, w = pkg.wheel, t = pkg.tuning, proto = pkg.protocol;
-    const specs = [['髋滚转', j, 'joint'], ['髋俯仰', j, 'joint'], ['膝', j, 'joint'], ['轮', w, 'wheel']];
+    const hasWheel = options.hasWheel !== false;
+    const specs = [['髋滚转', j, 'joint'], ['髋俯仰', j, 'joint'], ['膝', j, 'joint']];
+    if (hasWheel) specs.push(['轮', w, 'wheel']);
     const perGroup = options.perGroup || null;
     const inertia = {
         urdf_path: options.urdfPath || null,

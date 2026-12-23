@@ -261,3 +261,16 @@ export function legGroups(model) {
     }
     return legs;
 }
+
+/** True if the URDF contains wheel joints or wheel links (wheeled robots). */
+export function hasWheel(model) {
+    if (!model) return false;
+    const wheelRe = /wheel|tire|tyre/i;
+    for (const j of model.joints) {
+        if (wheelRe.test(j.name || '')) return true;
+    }
+    for (const name of model.links.keys()) {
+        if (wheelRe.test(name)) return true;
+    }
+    return false;
+}

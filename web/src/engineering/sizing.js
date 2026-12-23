@@ -63,6 +63,7 @@ export function sizeMotors(options = {}) {
     const zeta = pos(options.zeta) ?? pkg.tuning?.zeta ?? 0.7;
     const fN = pos(options.fN);
     const perGroup = options.perGroup || {};
+    const hasWheel = options.hasWheel !== false;
     const proto = pkg.protocol;
     const warnings = [];
     const rows = [];
@@ -211,7 +212,7 @@ export function sizeMotors(options = {}) {
 
     // ------------------------------------------------------------------ wheel
     const wheelRes = { requirements: {}, candidate: {}, gear: {}, rotorInertia: {}, pd: null };
-    if (M !== null) {
+    if (hasWheel && M !== null) {
         const angDeg = r.slope_deg ?? 0;
         const slopeRad = angDeg * Math.PI / 180;
         const fSlope = M * g * Math.sin(slopeRad);
@@ -286,7 +287,8 @@ export function sizeMotors(options = {}) {
 
     // --------------------------------------------------------- recommended PD
     if (fN !== null) {
-        const specs = [['髋滚转', pkg.joint], ['髋俯仰', pkg.joint], ['膝', pkg.joint], ['轮', pkg.wheel]];
+        const specs = [['髋滚转', pkg.joint], ['髋俯仰', pkg.joint], ['膝', pkg.joint]];
+        if (hasWheel) specs.push(['轮', pkg.wheel]);
         for (const [name, mod] of specs) {
             const jLoad = perGroup[name];
             if (jLoad === undefined || jLoad === null) continue;

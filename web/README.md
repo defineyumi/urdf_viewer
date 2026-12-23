@@ -30,6 +30,7 @@ cd /home/cjl/urdf_viewer/web
 2. 点击顶部工具栏「工程计算」打开面板。
 3. 模型加载后会自动套用该机型的预设站姿，并自动从 URDF
    填充整机质量、L1/L2/L3、足端半径与当前站高。手动改过参数后可点「从 URDF 自动填充」重新对齐。
+   若 URDF 不含轮（joint/link 名中没有 wheel/tire），参数区、RL 页、反推页与校核报告会自动隐藏轮模组相关内容。
 4. 在「电机 / 整机 / 整定 / 协议参数」里填厂家参数或整机要求；未知项留空即表示
    未提供，相关核验会跳过而不是用默认值顶替。状态自动存入 localStorage。
 
@@ -56,14 +57,10 @@ cd /home/cjl/urdf_viewer/web
   里的实测带宽）；按当前 3D 姿态从 URDF 计算 `J_load`，配合模组 `J_rotor·N²` 得到
   `J_total`，按
   `Kp = J_total·(2πf_n)²`、`Kd = 2ζ·J_total·(2πf_n)` 计算增益。
-- `action_scale` 支持三种模式：
-  - 手动（沿用经验值，默认 0.25 / 髋滚转 0.125）
-  - 按关节行程：`(q_upper - q_lower)/2 / 动作范围`
-  - 按力矩饱和：`tau_limit / (kp·动作范围)`
-  并展示「每单位 action 力矩 = kp·action_scale」与「饱和误差 = tau_limit/kp」。
-- 域随机化：`kp_range`/`kd_range`（按容差 ±10%）、`motor_strength_range` 等。
+- `action_scale` 直接填经验值（默认 0.25 / 髋滚转 0.125，可配 `hip_reduction`、`clip_actions`），
+  结果表展示「每单位 action 力矩 = kp·action_scale」与「饱和误差 = tau_limit/kp」。
 - 软限位与奖励基准：`soft_dof_pos_limit`、`soft_torque_limit`、`base_height_target_normal`、
-  `clearance_height_target`、`clip_actions`、`decimation`。
+  `clearance_height_target`、`decimation`。
 - 生成可复制的训练配置片段，以及部署侧参考（CANMIT 协议量化后的 kp/kd 整型、
   LSB、超量程提示，以及 `neutral_` 必须与训练 `default_joint_angles` 一致的提醒）。
 - 超出协议量程、未指定带宽、姿态不可达等问题会列在结果下方。
@@ -125,7 +122,7 @@ web/
 │   ├── geometry.js        # 平面腿部几何公式
 │   ├── checker.js         # 自洽性与性能校核、Markdown 报告
 │   ├── tuner.js           # 整定、扫参、CANMIT 量化、整定检查
-│   ├── rlConfig.js        # 新增：训练/部署配置（姿态、kp/kd、action_scale、DR、软限位）
+│   ├── rlConfig.js        # 训练/部署配置（姿态、kp/kd、action_scale、软限位）
 │   ├── sizing.js          # 新增：性能要求 → 电机需求规格、减速比区间、转子惯量上限
 │   ├── standingPoses.js   # 各机型默认站姿
 │   └── ui/

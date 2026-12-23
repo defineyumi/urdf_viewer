@@ -5,13 +5,14 @@ import { DOMParser } from 'linkedom';
 
 globalThis.DOMParser = DOMParser;
 
-import { parseUrdf } from '../../src/engineering/urdfModel.js';
+import { parseUrdf, hasWheel } from '../../src/engineering/urdfModel.js';
 import { perGroupLoadInertia } from '../../src/engineering/inertia.js';
 import { packageFromDict, packageToDict, serializePackage, parsePackageJson, blankModules, labelOf } from '../../src/engineering/motorSpec.js';
 import {
     computeKpKd, solveBandwidth, quantize, rangeLimitFrequencies,
     tune, trainingSnippet, tuningChecks
 } from '../../src/engineering/tuner.js';
+import { runChecks } from '../../src/engineering/checker.js';
 import { buildRlConfig, deriveActionScale, rlSummaryRows } from '../../src/engineering/rlConfig.js';
 import { sizeMotors, formatSizingMarkdown } from '../../src/engineering/sizing.js';
 
@@ -157,12 +158,33 @@ test('buildRlConfig produces Lite3 defaults, action scale diagnostics and deploy
     assert.ok(knee.deploy.kp_over === true); // kp≈604 > 500 protocol range
     assert.ok(cfg.warnings.some(w => w.includes('膝：Kp')));
     assert.ok(cfg.snippet.includes("'FL_Knee_joint': 1.28824"));
-    assert.ok(cfg.snippet.includes('kp_range = [0.9, 1.1]'));
-    assert.ok(cfg.snippet.includes('motor_strength_range = [0.9, 1.1]'));
+    assert.ok(!cfg.snippet.includes('domain_rand'));
+    assert.ok(!cfg.snippet.includes('motor_strength_range'));
     assert.ok(cfg.snippet.includes('action_scale = '));
     assert.ok(cfg.deploySnippet.includes('neutral_'));
     const rows = rlSummaryRows(cfg);
     assert.equal(rows.length, 3);
+});
+
+test('URDF wheel detection gates wheel checks, tuning and sizing', () => {
+    assert.equal(hasWheel(model), false); // Lite3: no wheels
+    const m20 = parseUrdf(readFileSync(new URL('../fixtures/engineering/M20.urdf', import.meta.url), 'utf8'));
+    assert.equal(hasWheel(m20), true);
+
+    const pkg = lite3Package();
+    const withWheel = runChecks(pkg);
+    const noWheel = runChecks(pkg, { hasWheel: false });
+    assert.ok(withWheel.sections().includes('斜坡牵引'));
+    assert.ok(!noWheel.sections().includes('斜坡牵引'));
+    assert.ok(!noWheel.sections().includes('最高车速'));
+    assert.ok(!noWheel.sections().includes('参数自洽性（轮）'));
+    assert.ok(!noWheel.sections().includes('轮模组'));
+
+    const tunedNoWheel = tune(pkg, { perGroup, hasWheel: false });
+    assert.ok(!tunedNoWheel.skipped.some(s => s.name === '轮'));
+
+    const sizeNoWheel = sizeMotors({ package: pkg, perGroup, fN: 12, zeta: 0.7, hasWheel: false });
+    assert.ok(!sizeNoWheel.rows.some(r => r['关节组'] === '轮'));
 });
 
 test('buildRlConfig reports missing bandwidth and unreachable pose without crashing', () => {

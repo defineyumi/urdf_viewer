@@ -96,9 +96,10 @@ export function armature(jRotor, N) { return jRotor * N * N; }
 // Individual check sections
 // ---------------------------------------------------------------------------
 
-function checkCompleteness(rep, pkg) {
+function checkCompleteness(rep, pkg, hasWheel = true) {
     const sec = '参数完整性';
     const unknown = unknownFields(pkg);
+    if (!hasWheel) delete unknown['轮模组'];
     let totalMissing = 0;
     for (const [group, names] of Object.entries(unknown)) totalMissing += names.length;
     for (const [group, names] of Object.entries(unknown)) {
@@ -176,7 +177,7 @@ function checkWheelConsistency(rep, w) {
     }
 }
 
-function checkInertia(rep, j, w, r) {
+function checkInertia(rep, j, w, r, hasWheel = true) {
     const sec = '折算惯量';
     let ja = null, wa = null;
     if (pos(j.j_rotor) === null) rep.addSkip(sec, '关节侧折算惯量 J·N²', ['转子惯量']);
@@ -185,6 +186,7 @@ function checkInertia(rep, j, w, r) {
         ja = armature(j.j_rotor, j.N);
         rep.addValue(sec, '关节侧折算惯量 J·N²', ja, 'kg·m²', INFO, '仿真 armature 必须补上此值，当前常配 0.0');
     }
+    if (!hasWheel) return;
     if (pos(w.j_rotor) === null) rep.addSkip(sec, '轮侧折算惯量 J·N²', ['转子惯量']);
     else if (pos(w.N) === null) rep.addSkip(sec, '轮侧折算惯量 J·N²', ['减速比']);
     else {
@@ -376,18 +378,23 @@ function checkHipRoll(rep, j, r) {
 }
 
 /** Run all checks; missing parameters produce SKIP entries. */
-export function runChecks(pkg) {
+export function runChecks(pkg, options = {}) {
+    const hasWheel = options.hasWheel !== false;
     const rep = new CheckReport();
     const { joint: j, wheel: w, robot: r } = pkg;
-    checkCompleteness(rep, pkg);
+    checkCompleteness(rep, pkg, hasWheel);
     checkJointConsistency(rep, j);
     checkJointSpeed(rep, j);
-    checkWheelConsistency(rep, w);
-    checkInertia(rep, j, w, r);
+    if (hasWheel) {
+        checkWheelConsistency(rep, w);
+    }
+    checkInertia(rep, j, w, r, hasWheel);
     checkCruise(rep, j, r);
     checkStep(rep, j, r);
-    checkSlope(rep, w, r);
-    checkSpeed(rep, w, r);
+    if (hasWheel) {
+        checkSlope(rep, w, r);
+        checkSpeed(rep, w, r);
+    }
     checkHipRoll(rep, j, r);
     return rep;
 }

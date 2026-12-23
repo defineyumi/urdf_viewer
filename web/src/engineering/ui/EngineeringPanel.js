@@ -7,7 +7,7 @@ import '../ui/engineering.css';
 import {
     defaultPackage, packageFromDict, packageToDict, labelOf, opt, optInt, FIELD_DEFS, unknownFields
 } from '../motorSpec.js';
-import { parseUrdf, totalMass } from '../urdfModel.js';
+import { parseUrdf, totalMass, hasWheel as modelHasWheel } from '../urdfModel.js';
 import {
     computeFootContacts, computeStandHeight, solveStandPose, allLegGeometries,
     softJointLimits, reachableHeightRange
@@ -150,6 +150,7 @@ export class EngineeringPanel {
         this.root = null;
         this.model = null;         // UnifiedRobotModel from Robot Viewer
         this.urdfModel = null;     // parseUrdf result
+        this.hasWheel = null;      // null = unknown (no URDF yet), true/false from URDF
         this.urdfXml = '';
         this.fileName = '';
         this.status = '';
@@ -383,6 +384,10 @@ export class EngineeringPanel {
         else this.renderActiveTab();
     }
 
+    showWheelModule() {
+        return this.hasWheel !== false;
+    }
+
     invalidateResults() {
         this.lastPoseSolution = null;
         this.lastRlConfig = null;
@@ -397,9 +402,11 @@ export class EngineeringPanel {
         this.fileName = fileName || '';
         this.urdfXml = urdfXml || '';
         this.urdfModel = null;
+        this.hasWheel = null;
         if (this.urdfXml) {
             try {
                 this.urdfModel = parseUrdf(this.urdfXml);
+                this.hasWheel = modelHasWheel(this.urdfModel);
             } catch (err) {
                 console.warn('[engineering] URDF parse failed', err);
                 this.setStatus('URDF 解析失败：' + err.message, true);
@@ -519,7 +526,7 @@ export class EngineeringPanel {
             ['robot', '整机与性能'],
             ['tuning', '整定'],
             ['protocol', '协议量程']
-        ];
+        ].filter(([group]) => group !== 'wheel' || this.showWheelModule());
         const html = sections.map(([group, title]) => {
             const allowed = visibleFields[group] || [];
             const fields = (FIELD_DEFS[group] || [])
@@ -702,8 +709,8 @@ export class EngineeringPanel {
             const measured = this.pkg.tuning?.[{ '髋滚转': 'f_n_hip_roll', '髋俯仰': 'f_n_hip_pitch', '膝': 'f_n_knee', '轮': 'f_n_wheel' }[group]];
             return measured !== null && measured !== undefined ? String(measured) : '未指定';
         };
-        const fNInputs = GROUPS.map(g => `<label>${g} f_n (Hz) <input type="number" step="0.5" data-opt="fNByGroup.${g}" value="${f[g] ?? ''}" placeholder="${esc(placeholderFor(g))}"></label>`).join('');
-        const mode = this.opts.actionMode || 'manual';
+        const rlGroups = this.showWheelModule() ? GROUPS : GROUPS.filter(g => g !== '轮');
+        const fNInputs = rlGroups.map(g => `<label>${g} f_n (Hz) <input type="number" step="0.5" data-opt="fNByGroup.${g}" value="${f[g] ?? ''}" placeholder="${esc(placeholderFor(g))}"></label>`).join('');
         const cfg = this.computeRl();
         const rows = cfg ? rlSummaryRows(cfg).map(r => [r['关节组'], r['kp'], r['kd'], r['kd/kp'], r['f_n (Hz)'], r['J_total (kg·m²)'], r['action_scale'], r['饱和误差 (rad)'], r['每 action 力矩'], r['部署 kp/kd 整型']]) : [];
         const warnHtml = cfg && cfg.warnings.length
@@ -716,34 +723,19 @@ export class EngineeringPanel {
             <h4>计算输入（目标带宽与缩放参数）</h4>
             <div class="eng-row">${fNInputs}</div>
             <div class="eng-row">
-                <label>action_scale 模式
-                    <select data-select-opt="actionMode">
-                        <option value="manual" ${mode === 'manual' ? 'selected' : ''}>手动（沿用经验值）</option>
-                        <option value="travel" ${mode === 'travel' ? 'selected' : ''}>按关节行程推导</option>
-                        <option value="torque" ${mode === 'torque' ? 'selected' : ''}>按力矩饱和推导</option>
-                    </select>
-                </label>
-                <label>动作范围 <input type="number" step="0.1" data-opt="actionRange" value="${this.opts.actionRange ?? ''}"></label>
-                <label>手动值（髋俯仰/膝/轮） <input type="number" step="0.01" data-opt="manualDefault" value="${this.opts.manualDefault ?? ''}"></label>
+                <label>手动值（${this.showWheelModule() ? '髋俯仰/膝/轮' : '髋俯仰/膝'}） <input type="number" step="0.01" data-opt="manualDefault" value="${this.opts.manualDefault ?? ''}"></label>
                 <label>手动值（髋滚转） <input type="number" step="0.01" data-opt="hipRollManual" value="${this.opts.hipRollManual ?? ''}"></label>
                 <label>hip_reduction <input type="number" step="0.05" data-opt="hipReduction" value="${this.opts.hipReduction ?? ''}"></label>
                 <label>clip_actions <input type="number" step="1" data-opt="actionClip" value="${this.opts.actionClip ?? ''}"></label>
-            </div>
-            <div class="eng-row">
-                <label>kp/kd 随机化容差 ± <input type="number" step="0.01" data-opt="kpTolerance" value="${this.opts.kpTolerance ?? ''}"></label>
-                <label>motor_strength 下限 <input type="number" step="0.01" data-opt="motorStrengthLow" value="${this.opts.motorStrengthLow ?? ''}"></label>
-                <label>上限 <input type="number" step="0.01" data-opt="motorStrengthHigh" value="${this.opts.motorStrengthHigh ?? ''}"></label>
                 <label>soft_dof_pos_limit <input type="number" step="0.01" data-opt="softDofPosLimit" value="${this.opts.softDofPosLimit ?? ''}"></label>
                 <label>soft_torque_limit <input type="number" step="0.05" data-opt="softTorqueLimit" value="${this.opts.softTorqueLimit ?? ''}"></label>
                 <label>decimation <input type="number" step="1" data-opt="decimation" value="${this.opts.decimation ?? ''}"></label>
             </div>
-            <div class="eng-subtle">f_n 留空则使用「整定目标」里的实测带宽；J_load 按当前 3D 姿态从 URDF 计算；站高/台阶/余量/足端地面高度共用「姿态与高度」页的输入。</div>
         </div>
         <div class="eng-sec">
             <h4>整定与缩放结果</h4>
             ${simpleTable(headers, rows)}
             ${warnHtml}${poseErr}
-            <div class="eng-subtle">每单位 action 力矩 = kp × action_scale；饱和误差 = 力矩上限 / kp；kd/kp ≈ 0.025–0.035 时可覆盖关节级临界阻尼。</div>
         </div>
         <div class="eng-sec">
             <h4>训练配置片段</h4>
@@ -782,17 +774,13 @@ export class EngineeringPanel {
                 legGroundHeights: this.cleanLegGround(),
                 selectBandwidth,
                 actionScale: {
-                    mode: this.opts.actionMode || 'manual',
+                    mode: 'manual',
                     manualDefault: numOrNull(this.opts.manualDefault) ?? 0.25,
                     hipRollManual: numOrNull(this.opts.hipRollManual) ?? 0.125,
-                    actionRange: numOrNull(this.opts.actionRange) ?? 1.0,
+                    actionRange: 1.0,
                     hipReduction: numOrNull(this.opts.hipReduction) ?? 1.0
                 },
                 actionClip: numOrNull(this.opts.actionClip) ?? 100,
-                domainRand: {
-                    kp_tolerance: numOrNull(this.opts.kpTolerance) ?? 0.10,
-                    motor_strength_range: [numOrNull(this.opts.motorStrengthLow) ?? 0.9, numOrNull(this.opts.motorStrengthHigh) ?? 1.1]
-                },
                 softDofPosLimit: numOrNull(this.opts.softDofPosLimit) ?? 0.9,
                 softDofVelLimit: numOrNull(this.opts.softDofVelLimit) ?? 1.0,
                 softTorqueLimit: numOrNull(this.opts.softTorqueLimit) ?? 1.0,
@@ -837,7 +825,6 @@ export class EngineeringPanel {
             <div class="eng-row">
                 <button type="button" class="primary" data-action="run-sizing">重新反推核算</button>
             </div>
-            <div class="eng-subtle">输入来自「参数」里的整机质量/几何/性能与候选模组规格；几何可在「姿态与高度」或顶部「从 URDF 自动填充」得到（L1→robot.l1、L2→robot.l2、L3→robot.l3、足半径→robot.r_wheel）。</div>
         </div>
         <div class="eng-sec">
             <h4>反推结果</h4>
@@ -869,7 +856,8 @@ export class EngineeringPanel {
                 zeta: numOrNull(this.opts.sizingZeta) ?? 0.7,
                 safetyFactor: numOrNull(this.opts.safetyFactor) ?? 1.2,
                 reflectedRatio: numOrNull(this.opts.reflectedRatio) ?? 0.5,
-                jointSpeedReq: numOrNull(this.opts.jointSpeedReq) ?? 12
+                jointSpeedReq: numOrNull(this.opts.jointSpeedReq) ?? 12,
+                hasWheel: this.showWheelModule()
             });
             this.lastSizing = result;
             return result;
@@ -892,7 +880,8 @@ export class EngineeringPanel {
 
     renderReportTab() {
         this.syncTuningFromOptions();
-        const report = this.lastReport || runChecks(this.pkg);
+        const hasWheel = this.showWheelModule();
+        const report = this.lastReport || runChecks(this.pkg, { hasWheel });
         if (!this.lastReport) this.lastReport = report;
         const inertia = this.computeInertia();
         let tuned = this.lastTuned;
@@ -901,7 +890,8 @@ export class EngineeringPanel {
                 perGroup: inertia.perGroup || null,
                 inertiaOk: Boolean(inertia.perGroup),
                 message: inertia.message,
-                urdfPath: this.fileName || null
+                urdfPath: this.fileName || null,
+                hasWheel
             });
             this.lastTuned = tuned;
         }
@@ -1021,7 +1011,8 @@ export class EngineeringPanel {
 
     buildReportMarkdown() {
         this.syncTuningFromOptions();
-        const report = this.lastReport || runChecks(this.pkg);
+        const hasWheel = this.showWheelModule();
+        const report = this.lastReport || runChecks(this.pkg, { hasWheel });
         const parts = [];
         parts.push('# Lite3 / 机器人工程计算报告\n');
         if (this.urdfModel) {
@@ -1034,7 +1025,8 @@ export class EngineeringPanel {
             perGroup: inertia.perGroup || null,
             inertiaOk: Boolean(inertia.perGroup),
             message: inertia.message,
-            urdfPath: this.fileName || null
+            urdfPath: this.fileName || null,
+            hasWheel
         });
         parts.push('\n## 参数整定\n');
         parts.push('```\n' + trainingSnippet(tuned) + '\n```\n');

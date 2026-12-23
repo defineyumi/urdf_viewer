@@ -286,7 +286,7 @@ export function buildRlConfig(options) {
         softTorqueLimit
     };
 
-    const snippet = buildTrainingSnippet({ pkg, groups, poseSection, domainRand, control });
+    const snippet = buildTrainingSnippet({ pkg, groups, poseSection, control });
     const deploySnippet = buildDeploySnippet({ groups, poseSection, proto });
 
     return {
@@ -311,7 +311,7 @@ function fmtNum(v, digits = 4) {
     return Number(v.toFixed(digits)).toString();
 }
 
-function buildTrainingSnippet({ pkg, groups, poseSection, domainRand, control }) {
+function buildTrainingSnippet({ pkg, groups, poseSection, control }) {
     const lines = [];
     lines.push('# ===== 由 urdf_viewer 工程计算生成（训练配置片段） =====');
     lines.push('');
@@ -351,26 +351,7 @@ function buildTrainingSnippet({ pkg, groups, poseSection, domainRand, control })
     lines.push(`    clip_actions = ${fmtNum(control.actionClip, 1)}`);
     lines.push(`    decimation = ${control.decimation}`);
     lines.push('');
-    lines.push('# --- 3) 域随机化 ---');
-    lines.push('class domain_rand:');
-    lines.push(`    randomize_kp = ${domainRand.randomize_kp}`);
-    lines.push(`    kp_range = [${domainRand.kp_range.join(', ')}]`);
-    lines.push(`    randomize_kd = ${domainRand.randomize_kd}`);
-    lines.push(`    kd_range = [${domainRand.kd_range.join(', ')}]`);
-    lines.push(`    randomize_motor_strength = ${domainRand.randomize_motor_strength}`);
-    lines.push(`    motor_strength_range = [${domainRand.motor_strength_range.join(', ')}]`);
-    lines.push(`    delay = ${domainRand.delay}`);
-    lines.push(`    payload_mass_range = [${domainRand.payload_mass_range.join(', ')}]`);
-    lines.push(`    com_displacement_range = [${domainRand.com_displacement_range.join(', ')}]`);
-    lines.push(`    friction_range = [${domainRand.friction_range.join(', ')}]`);
-    lines.push(`    disturbance = ${domainRand.disturbance}`);
-    lines.push(`    disturbance_range = [${domainRand.disturbance_range.join(', ')}]`);
-    lines.push(`    disturbance_interval = ${domainRand.disturbance_interval}`);
-    lines.push(`    push_robots = ${domainRand.push_robots}`);
-    lines.push(`    push_interval_s = ${domainRand.push_interval_s}`);
-    lines.push(`    max_push_vel_xy = ${fmtNum(domainRand.max_push_vel_xy, 2)}`);
-    lines.push('');
-    lines.push('# --- 4) 关节级汇总 ---');
+    lines.push('# --- 3) 关节级汇总 ---');
     lines.push('# 关节组 | kp | kd | kd/kp | f_n(Hz) | 饱和误差(rad) | 每单位 action 力矩(N·m) | 关节限位余量');
     for (const g of groups) {
         const sat = g.actionScale?.saturationError;

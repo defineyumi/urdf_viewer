@@ -1,54 +1,9 @@
 import { defineConfig } from 'vite';
-import { readFileSync, existsSync, statSync, createReadStream, cpSync, mkdirSync } from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { readFileSync } from 'fs';
 
 // Read package.json to get version number
 const packageJson = JSON.parse(readFileSync('./package.json', 'utf-8'));
 const version = packageJson.version;
-
-// Shared robot assets live next to web/ so we do not duplicate ~250MB of meshes.
-const sharedRobotsDir = path.resolve(__dirname, '..', 'robots');
-const builtinManifestPath = path.resolve(__dirname, 'builtin-robots.json');
-
-const CONTENT_TYPES = {
-  '.urdf': 'application/xml; charset=utf-8',
-  '.xacro': 'application/xml; charset=utf-8',
-  '.xml': 'application/xml; charset=utf-8',
-  '.stl': 'model/stl',
-  '.dae': 'model/vnd.collada+xml',
-  '.obj': 'text/plain; charset=utf-8',
-  '.mtl': 'text/plain; charset=utf-8',
-  '.gltf': 'model/gltf+json',
-  '.glb': 'model/gltf-binary',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml'
-};
-
-function sharedRobotsMiddleware() {
-  return (req, res, next) => {
-    const url = (req.url || '').split('?')[0];
-    if (!url.startsWith('/robots/')) return next();
-    let rel;
-    try {
-      rel = decodeURIComponent(url.slice('/robots/'.length));
-    } catch {
-      return next();
-    }
-    if (!rel || rel.includes('\0')) return next();
-    const filePath = path.resolve(sharedRobotsDir, rel);
-    if (!filePath.startsWith(sharedRobotsDir + path.sep)) return next();
-    if (!existsSync(filePath) || !statSync(filePath).isFile()) return next();
-    const ext = path.extname(filePath).toLowerCase();
-    res.setHeader('Content-Type', CONTENT_TYPES[ext] || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    createReadStream(filePath).pipe(res);
-  };
-}
 
 // Vite plugin: replace version placeholder in HTML
 function versionPlugin() {
@@ -56,33 +11,6 @@ function versionPlugin() {
     name: 'version-plugin',
     transformIndexHtml(html) {
       return html.replace(/Robot Viewer v\d+\.\d+\.\d+/g, `Robot Viewer v${version}`);
-    }
-  };
-}
-
-// Serve ../robots during dev/preview and optionally copy the listed robots into dist/.
-// Set VITE_COPY_ROBOTS=1 before `npm run build` to produce a self-contained dist/.
-function sharedRobotsPlugin() {
-  return {
-    name: 'shared-robots',
-    configureServer(server) {
-      server.middlewares.use(sharedRobotsMiddleware());
-    },
-    configurePreviewServer(server) {
-      server.middlewares.use(sharedRobotsMiddleware());
-    },
-    closeBundle() {
-      if (process.env.VITE_COPY_ROBOTS !== '1') return;
-      if (!existsSync(builtinManifestPath)) return;
-      const manifest = JSON.parse(readFileSync(builtinManifestPath, 'utf-8'));
-      const outRoot = path.resolve(__dirname, 'dist', 'robots');
-      mkdirSync(outRoot, { recursive: true });
-      for (const item of manifest) {
-        const folder = item.urdf.split('/')[0];
-        const src = path.join(sharedRobotsDir, folder);
-        const dst = path.join(outRoot, folder);
-        if (existsSync(src)) cpSync(src, dst, { recursive: true });
-      }
     }
   };
 }
@@ -96,7 +24,6 @@ export default defineConfig({
   },
   plugins: [
     versionPlugin(),
-    sharedRobotsPlugin(),
     // USD iframe headers plugin
     {
       name: 'configure-usd-iframe-headers',

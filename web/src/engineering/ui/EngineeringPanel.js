@@ -1,13 +1,11 @@
 /**
  * Engineering panel UI (pose/height, PD + RL config, motor sizing, report).
  * Pure DOM + engineering core; integrates with Robot Viewer through
- * PoseController (pose application), FileHandler (built-in robots) and
- * PanelManager/UIController (floating panel toggling).
+ * PoseController (pose application) and ModelLoader (URDF dragged in by user).
  */
 import '../ui/engineering.css';
 import {
-    defaultPackage, packageFromDict, packageToDict, serializePackage, parsePackageJson,
-    listPresets, presetPackage, blankModules, labelOf, opt, optInt, FIELD_DEFS
+    defaultPackage, packageFromDict, packageToDict, labelOf, opt, optInt, FIELD_DEFS
 } from '../motorSpec.js';
 import { parseUrdf, totalMass, findFootLinks, footRadius } from '../urdfModel.js';
 import {
@@ -19,7 +17,6 @@ import { runChecks, formatReportMarkdown } from '../checker.js';
 import { tune, tuningChecks, trainingSnippet } from '../tuner.js';
 import { buildRlConfig, rlSummaryRows } from '../rlConfig.js';
 import { sizeMotors, formatSizingMarkdown } from '../sizing.js';
-import { BUILTIN_ROBOTS, loadBuiltinRobot } from '../builtinRobots.js';
 import { getStandingPose } from '../standingPoses.js';
 
 const STORAGE_KEY = 'urdf_viewer_engineering_v1';
@@ -159,7 +156,6 @@ export class EngineeringPanel {
         this.lastReport = null;
         this.lastTuned = null;
         this._readoutTimer = null;
-        this._loadSequence = 0;
 
         this.restoreState();
         this._unsubPose = this.poseController?.subscribe?.((event) => this._onPoseChanged(event));
@@ -234,21 +230,7 @@ export class EngineeringPanel {
         return `
         <div class="eng-root">
             <div class="eng-toolbar">
-                <select id="eng-builtin-select" title="内置机器人">
-                    ${BUILTIN_ROBOTS.map(r => `<option value="${esc(r.id)}">${esc(r.label)}</option>`).join('')}
-                </select>
-                <button type="button" data-action="load-builtin" class="primary">加载内置机器人</button>
-                <button type="button" data-action="autofill">从 URDF 自动填充</button>
-            </div>
-            <div class="eng-toolbar">
-                <select id="eng-preset-select" title="预设">
-                    ${listPresets().map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}
-                </select>
-                <button type="button" data-action="load-preset">载入预设</button>
-                <button type="button" data-action="blank-modules">清空模组参数</button>
-                <button type="button" data-action="import-json">导入 JSON</button>
-                <input type="file" id="eng-import-input" accept=".json,application/json" style="display:none">
-                <button type="button" data-action="export-json">导出 JSON</button>
+                <button type="button" data-action="autofill" class="primary">从 URDF 自动填充</button>
             </div>
             <div class="eng-model-info" id="eng-model-info"></div>
             <div class="eng-model-info" id="eng-status"></div>
@@ -296,11 +278,6 @@ export class EngineeringPanel {
         });
         root.addEventListener('change', (e) => {
             const target = e.target;
-            if (target.id === 'eng-import-input') {
-                this.handleImportFile(target.files?.[0]).catch(err => this.setStatus(`导入失败：${err.message}`, true));
-                target.value = '';
-                return;
-            }
             if (target.dataset.pkg) { this.onParamChanged(target); return; }
             if (target.dataset.opt) { this.onOptChanged(target); return; }
             if (target.dataset.selectOpt) { this.onSelectOptChanged(target); return; }
@@ -414,7 +391,7 @@ export class EngineeringPanel {
         const el = document.getElementById('eng-model-info');
         if (!el) return;
         if (!this.urdfModel) {
-            el.textContent = '尚未解析 URDF。请加载内置机器人，或把含 URDF + meshes 的文件夹拖入窗口。';
+            el.textContent = '尚未解析 URDF。请把含 .urdf 与网格文件的文件夹（或 URDF 文件）拖入窗口。';
             return;
         }
         const m = this.urdfModel;
@@ -914,48 +891,8 @@ export class EngineeringPanel {
     // ------------------------------------------------------------------ actions
     async handleAction(action, btn) {
         switch (action) {
-            case 'load-builtin': {
-                const sel = document.getElementById('eng-builtin-select');
-                const info = BUILTIN_ROBOTS.find(r => r.id === sel?.value);
-                if (!info) return;
-                if (!this.fileHandler) throw new Error('FileHandler 不可用');
-                const seq = ++this._loadSequence;
-                this.setStatus(`加载 ${info.label} ...`);
-                await loadBuiltinRobot(this.fileHandler, info, {
-                    onProgress: msg => { if (seq === this._loadSequence) this.setStatus(msg); }
-                });
-                if (seq === this._loadSequence) this.setStatus(`已请求加载：${info.label}`);
-                return;
-            }
             case 'autofill':
                 this.autoFillFromUrdf();
-                return;
-            case 'load-preset': {
-                const sel = document.getElementById('eng-preset-select');
-                this.pkg = presetPackage(sel?.value || '');
-                this.saveState();
-                this.invalidateResults();
-                this.renderParamsEditor();
-                this.renderActiveTab();
-                this.setStatus(`已载入预设：${sel?.value || ''}`);
-                return;
-            }
-            case 'blank-modules':
-                this.pkg = blankModules(this.pkg);
-                this.saveState();
-                this.invalidateResults();
-                this.renderParamsEditor();
-                this.renderActiveTab();
-                this.setStatus('已清空关节/轮模组厂家参数（整机与设计目标保留）');
-                return;
-            case 'import-json': {
-                const input = document.getElementById('eng-import-input');
-                input?.click();
-                return;
-            }
-            case 'export-json':
-                downloadText('module_package.json', serializePackage(this.pkg), 'application/json');
-                this.setStatus('已导出 module_package.json');
                 return;
             case 'solve-pose': {
                 if (!this.urdfModel) throw new Error('请先加载 URDF 模型');
@@ -1035,17 +972,6 @@ export class EngineeringPanel {
             default:
                 console.warn('[engineering] unknown action', action);
         }
-    }
-
-    async handleImportFile(file) {
-        if (!file) return;
-        const text = await file.text();
-        this.pkg = parsePackageJson(text);
-        this.saveState();
-        this.invalidateResults();
-        this.renderParamsEditor();
-        this.renderActiveTab();
-        this.setStatus(`已导入：${file.name}`);
     }
 
     buildReportMarkdown() {

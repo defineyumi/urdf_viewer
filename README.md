@@ -21,13 +21,8 @@ cd web
 ./run.sh preview      # 预览生产构建
 ```
 
-开发/预览服务器通过 Vite 中间件直接使用仓库根目录的 [`robots/`](robots/)，不复制资源。
-需要生成可独立托管到任意静态空间的 `dist/` 时：
-
-```bash
-cd web
-VITE_COPY_ROBOTS=1 npm run build   # 把 builtin-robots.json 列出的机器人复制进 dist/robots/
-```
+部署到公网时把 `web/dist/` 作为静态站点托管即可。机器人模型不随仓库分发，
+使用时把含 `.urdf` 与网格文件的文件夹（或 URDF 文件）直接拖进页面即可加载。
 
 ## 功能
 
@@ -43,9 +38,9 @@ VITE_COPY_ROBOTS=1 npm run build   # 把 builtin-robots.json 列出的机器人�
   3. **电机反推**：由整机质量/几何/台阶/斜坡/车速等性能要求反推关节侧与电机侧扭矩/转速/功率需求、
      减速比可行区间、转子惯量上限（反射惯量比 + 带宽/协议量程约束）与候选模组下的推荐 PD
   4. **校核报告**：参数完整性、关节/轮参数自洽性、折算惯量、巡航/台阶/斜坡/车速/髋滚转校核与
-     整定检查；支持 JSON 导入导出与 Markdown 报告导出
-- 未知参数留空即跳过相关核验（不会被默认值顶替），支持内置机器人下拉加载与拖拽本地 URDF 文件夹。
-- [`configs/module_default.json`](configs/module_default.json) 是示例参数包，可在面板里直接导入。
+     整定检查；支持复制 / 导出 Markdown 报告
+- 未知参数留空即跳过相关核验（不会被默认值顶替）；模型加载后自动从 URDF 填充整机质量、
+  L1/L2/L3、足端半径与当前站高。
 
 详细说明见 [`web/README.md`](web/README.md)。
 
@@ -59,12 +54,10 @@ urdf_viewer/
 │   │   ├── adapters/ ...      # 上游 Robot Viewer 代码
 │   │   └── ...
 │   ├── tests/                 # 上游测试 + tests/engineering 工程计算单测
-│   ├── builtin-robots.json    # 内置机器人清单（路径相对 ../robots）
 │   ├── UPSTREAM.md            # 上游来源与提交
 │   ├── LICENSE                # Apache-2.0
 │   └── run.sh                 # 本地启动 / 构建 / 测试脚本
-├── robots/                    # 内置 URDF 与网格资产
-└── configs/                   # 示例参数 JSON
+└── web/tests/fixtures/        # 工程计算单测用的 URDF 样例
 ```
 
 ## 测试

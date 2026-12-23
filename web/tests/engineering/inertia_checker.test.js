@@ -10,7 +10,7 @@ import { perGroupLoadInertia, classifyJoints, guessStandAngles } from '../../src
 import { defaultPackage, labelOf, efficiencyBand } from '../../src/engineering/motorSpec.js';
 import { runChecks, ktTheory, armature, voltageLimitedRpm, formatReportMarkdown } from '../../src/engineering/checker.js';
 
-const xml = readFileSync('/home/cjl/urdf_viewer/robots/lite3/urdf/Lite3.urdf', 'utf8');
+const xml = readFileSync(new URL('../fixtures/engineering/Lite3.urdf', import.meta.url), 'utf8');
 const model = parseUrdf(xml);
 
 test('joint classification for Lite3', () => {

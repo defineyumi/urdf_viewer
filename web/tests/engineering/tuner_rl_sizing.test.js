@@ -15,7 +15,7 @@ import {
 import { buildRlConfig, deriveActionScale, rlSummaryRows } from '../../src/engineering/rlConfig.js';
 import { sizeMotors, formatSizingMarkdown } from '../../src/engineering/sizing.js';
 
-const xml = readFileSync('/home/cjl/urdf_viewer/robots/lite3/urdf/Lite3.urdf', 'utf8');
+const xml = readFileSync(new URL('../fixtures/engineering/Lite3.urdf', import.meta.url), 'utf8');
 const model = parseUrdf(xml);
 const stand = {};
 for (const j of model.joints) {

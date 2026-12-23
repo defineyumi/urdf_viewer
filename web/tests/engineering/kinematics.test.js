@@ -11,7 +11,7 @@ import {
     softJointLimits, measureLegGeometry
 } from '../../src/engineering/kinematics.js';
 
-const LITE3 = '/home/cjl/urdf_viewer/robots/lite3/urdf/Lite3.urdf';
+const LITE3 = new URL('../fixtures/engineering/Lite3.urdf', import.meta.url).pathname;
 const xml = readFileSync(LITE3, 'utf8');
 const model = parseUrdf(xml);
 
@@ -111,7 +111,7 @@ test('out-of-limit IK is flagged but still returns the best-effort pose', () => 
 });
 
 test('numeric fallback handles robots whose zero pose is not straight down / wheeled legs', () => {
-    const m20 = parseUrdf(readFileSync('/home/cjl/urdf_viewer/robots/M20/M20_urdf/urdf/M20.urdf', 'utf8'));
+    const m20 = parseUrdf(readFileSync(new URL('../fixtures/engineering/M20.urdf', import.meta.url), 'utf8'));
     const sol = solveStandPose(m20, { height: 0.45 });
     assert.ok(sol.legs.length > 0);
     assert.ok(sol.maxResidual < 1e-4, `M20 residual=${sol.maxResidual}`);

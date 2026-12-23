@@ -21,26 +21,17 @@ cd /home/cjl/urdf_viewer/web
 ./run.sh preview      # 预览生产构建
 ```
 
-开发服务器通过 `vite.config.js` 的中间件直接对外提供 `../robots/`（不复制 250MB 资源）。
-需要生成可独立部署的 `dist/` 时：
-
-```bash
-VITE_COPY_ROBOTS=1 npm run build   # 把 builtin-robots.json 列出的机器人复制进 dist/robots/
-```
-
-部署到公网时把 `web/dist/` 作为静态站点托管即可；内置机器人数据来自
-`builtin-robots.json`，也可直接拖拽本地的 URDF 文件夹使用。
+部署到公网时把 `web/dist/` 作为静态站点托管即可。机器人模型不随仓库分发，
+使用时把含 `.urdf` 与网格文件的文件夹（或 URDF 文件）直接拖进页面即可加载。
 
 ## 工作流
 
-1. 点击顶部工具栏「工程计算」打开面板。
-2. 在面板顶部选择内置机器人（默认 Lite3）点「加载内置机器人」，或直接把含
-   `.urdf` 与网格文件的文件夹拖入窗口。
+1. 把含 `.urdf` 与网格文件的文件夹（或 URDF 文件）拖入窗口。
+2. 点击顶部工具栏「工程计算」打开面板。
 3. 模型加载后会自动套用该机型的预设站姿，并自动从 URDF
-   填充整机质量、L1/L2/L3、足端半径与当前站高。
+   填充整机质量、L1/L2/L3、足端半径与当前站高。手动改过参数后可点「从 URDF 自动填充」重新对齐。
 4. 在「电机 / 整机 / 整定 / 协议参数」里填厂家参数或整机要求；未知项留空即表示
-   未提供，相关核验会跳过而不是用默认值顶替。支持预设载入、清空模组参数、
-   JSON 导入/导出（兼容 `../configs/module_default.json`），状态自动存入 localStorage。
+   未提供，相关核验会跳过而不是用默认值顶替。状态自动存入 localStorage。
 
 ### 工程计算面板的四个子页
 
@@ -131,17 +122,15 @@ web/
 │   ├── tuner.js           # 整定、扫参、CANMIT 量化、整定检查
 │   ├── rlConfig.js        # 新增：训练/部署配置（姿态、kp/kd、action_scale、DR、软限位）
 │   ├── sizing.js          # 新增：性能要求 → 电机需求规格、减速比区间、转子惯量上限
-│   ├── builtinRobots.js   # 内置机器人从 ../robots 拉取 URDF + 网格
 │   ├── standingPoses.js   # 各机型默认站姿
 │   └── ui/
 │       ├── EngineeringPanel.js  # 工程计算面板（四个子页 + 参数编辑）
 │       └── engineering.css
-├── tests/engineering/     # 工程计算单测
-├── builtin-robots.json    # 内置机型清单（路径相对 ../robots）
+├── tests/engineering/     # 工程计算单测（fixtures/engineering 下含测试用 URDF）
 ├── run.sh                 # 本地启动脚本
 └── UPSTREAM.md            # 上游来源与提交记录
 ```
 
 与上游 Robot Viewer 的关系：上游查看器代码基本保持原样，主要新增位于
-`src/engineering/`（工程计算核心与面板 UI）、`builtin-robots.json`、`run.sh` 以及
+`src/engineering/`（工程计算核心与面板 UI）、`run.sh` 以及
 `src/main.js` / `index.html` 等处的少量挂接点，详见 `UPSTREAM.md`。

@@ -59,8 +59,12 @@ cd /home/cjl/urdf_viewer/web
   - 填 `kp`：`f_n = √(kp/J_total)/(2π)`、`Kd = 2ζ·√(kp·J_total)`；
   - 再填 `kd`：保留该 `kp`，并显示由 `kd/(2√(kp·J_total))` 得到的实际 ζ。
   其中 `J_total = J_rotor·N² + J_load(URDF 当前姿态)`，默认 ζ 取「整定」里的阻尼比。
-- `action_scale` 直接填经验值（默认 0.25 / 髋滚转 0.125，可配 `hip_reduction`、`clip_actions`），
-  结果表展示「每单位 action 力矩 = kp·action_scale」与「饱和误差 = tau_limit/kp」；
+- `action_scale` 可手填（默认 0.25 / 髋滚转 0.125，可配 `hip_reduction`、`clip_actions`），
+  结果表展示「每单位 action 力矩 = kp·action_scale」「饱和误差 = tau_limit/kp」，
+  并给出 **1σ 动作噪声力矩 = kp·action_scale·探索噪声 std** 与**建议 action_scale = 参考每 action 力矩 / kp**
+  （参考值默认 7.5 N·m，对应官方 kp=30×0.25）。勾选「按参考力矩自动定 action_scale」时，
+  各组 `action_scale` 直接取建议值（如 kp=40/45/55 → 0.1875/0.1667/0.1364），使 PD 提高后
+  动作→力矩增益与噪声放大与原配置可比；1σ 噪声力矩超过该组峰值扭矩时会给出警告。
   饱和误差与速度上限优先采用 URDF 中各关节组的 `effort` / `velocity`（无则回退到参数区模组值）。
 - 若参数区未填「减速比」或「转子惯量」，`J_total` 仅按 URDF 连杆惯量 `J_load` 计算（相当于
   `armature = 0`，与 Lite3 官方训练配置一致）；填入后自动加上 `J_rotor·N²`。

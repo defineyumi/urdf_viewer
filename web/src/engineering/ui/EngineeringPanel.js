@@ -199,6 +199,9 @@ export class EngineeringPanel {
             hipRollManual: 0.125,
             hipReduction: 1.0,
             actionClip: 100,
+            actionRefTorque: 7.5,
+            noiseStd: 1.0,
+            matchReference: false,
             kpTolerance: 0.10,
             motorStrengthLow: 0.9,
             motorStrengthHigh: 1.1,
@@ -334,6 +337,13 @@ export class EngineeringPanel {
         });
         root.addEventListener('change', (e) => {
             const target = e.target;
+            if (target.dataset.optCheck) {
+                this.opts[target.dataset.optCheck] = target.checked;
+                this.saveState();
+                this.invalidateResults();
+                this.renderActiveTab();
+                return;
+            }
             if (target.dataset.pkg) { this.onParamChanged(target); return; }
             if (target.dataset.pd) { this.onPdChanged(target); return; }
             if (target.dataset.opt) { this.onOptChanged(target); return; }
@@ -864,7 +874,7 @@ export class EngineeringPanel {
             `<thead><tr><th>关节组</th><th>f_n (Hz)</th><th>kp</th><th>kd</th><th>ζ</th><th>J_total (kg·m²)</th></tr></thead>` +
             `<tbody>${pdRows}</tbody></table></div>`;
         const cfg = this.computeRl();
-        const rows = cfg ? rlSummaryRows(cfg).map(r => [r['关节组'], r['kp'], r['kd'], r['kd/kp'], r['f_n (Hz)'], r['J_total (kg·m²)'], r['action_scale'], r['饱和误差 (rad)'], r['每 action 力矩'], r['部署 kp/kd 整型']]) : [];
+        const rows = cfg ? rlSummaryRows(cfg).map(r => [r['关节组'], r['kp'], r['kd'], r['kd/kp'], r['f_n (Hz)'], r['J_total (kg·m²)'], r['action_scale'], r['饱和误差 (rad)'], r['每 action 力矩'], r['1σ 噪声力矩'], r['建议 action_scale'], r['部署 kp/kd 整型']]) : [];
         const reasons = this._groupJReasons || {};
         const missingGroups = rlGroups.filter(g => reasons[g] && resolved[g].source);
         const fnGroups = missingGroups.filter(g => resolved[g].source === 'fn');
@@ -892,7 +902,7 @@ export class EngineeringPanel {
             ? `<div class="eng-warn">${cfgWarnings.map(w => esc(w)).join('<br>')}</div>` : '';
         const poseErr = cfg?.pose?.poseErrors?.length
             ? `<div class="eng-warn">${cfg.pose.poseErrors.map(e => esc(e)).join('<br>')}</div>` : '';
-        const headers = ['关节组', 'kp', 'kd', 'kd/kp', 'f_n (Hz)', 'J_total (kg·m²)', 'action_scale', '饱和误差 (rad)', '每 action 力矩', '部署 kp/kd 整型'];
+        const headers = ['关节组', 'kp', 'kd', 'kd/kp', 'f_n (Hz)', 'J_total (kg·m²)', 'action_scale', '饱和误差 (rad)', '每 action 力矩', '1σ 噪声力矩', '建议 action_scale', '部署 kp/kd 整型'];
         return `
         <div class="eng-sec">
             <h4>计算输入（PD / 目标带宽，二选一填写）</h4>
@@ -903,6 +913,9 @@ export class EngineeringPanel {
                 <label>手动值（${this.showWheelModule() ? '髋俯仰/膝/轮' : '髋俯仰/膝'}） <input type="number" step="0.01" data-opt="manualDefault" value="${this.opts.manualDefault ?? ''}"></label>
                 <label>手动值（髋滚转） <input type="number" step="0.01" data-opt="hipRollManual" value="${this.opts.hipRollManual ?? ''}"></label>
                 <label>hip_reduction <input type="number" step="0.05" data-opt="hipReduction" value="${this.opts.hipReduction ?? ''}"></label>
+                <label>参考每 action 力矩 <input type="number" step="0.5" data-opt="actionRefTorque" value="${this.opts.actionRefTorque ?? ''}"></label>
+                <label>探索噪声 std <input type="number" step="0.1" data-opt="noiseStd" value="${this.opts.noiseStd ?? ''}"></label>
+                <label><input type="checkbox" data-opt-check="matchReference" ${this.opts.matchReference ? 'checked' : ''}> 按参考力矩自动定 action_scale</label>
                 <label>clip_actions <input type="number" step="1" data-opt="actionClip" value="${this.opts.actionClip ?? ''}"></label>
                 <label>soft_dof_pos_limit <input type="number" step="0.01" data-opt="softDofPosLimit" value="${this.opts.softDofPosLimit ?? ''}"></label>
                 <label>soft_torque_limit <input type="number" step="0.05" data-opt="softTorqueLimit" value="${this.opts.softTorqueLimit ?? ''}"></label>
@@ -959,11 +972,14 @@ export class EngineeringPanel {
                 pdOverride,
                 groupLimits: this.urdfLimits,
                 actionScale: {
-                    mode: 'manual',
+                    mode: this.opts.matchReference ? 'match' : 'manual',
                     manualDefault: numOrNull(this.opts.manualDefault) ?? 0.25,
                     hipRollManual: numOrNull(this.opts.hipRollManual) ?? 0.125,
                     actionRange: 1.0,
-                    hipReduction: numOrNull(this.opts.hipReduction) ?? 1.0
+                    hipReduction: numOrNull(this.opts.hipReduction) ?? 1.0,
+                    referenceTorquePerAction: numOrNull(this.opts.actionRefTorque) ?? 7.5,
+                    noiseStd: numOrNull(this.opts.noiseStd) ?? 1.0,
+                    matchReference: this.opts.matchReference === true
                 },
                 actionClip: numOrNull(this.opts.actionClip) ?? 100,
                 softDofPosLimit: numOrNull(this.opts.softDofPosLimit) ?? 0.9,

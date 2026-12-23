@@ -120,6 +120,7 @@ export function buildRlConfig(options) {
     const softTorqueLimit = options.softTorqueLimit ?? 1.0;
     const decimation = options.decimation ?? 4;
     const dr = options.domainRand || {};
+    const matchReference = options.actionScale?.matchReference === true;
 
     const warnings = [];
     const groups = [];
@@ -187,16 +188,46 @@ export function buildRlConfig(options) {
             warnings.push(`${name}：未指定目标带宽 f_n，无法计算 Kp/Kd`);
         }
 
+        const noiseStd = positive(options.actionScale?.noiseStd) ? options.actionScale.noiseStd : 1.0;
+        const referenceTorquePerAction = positive(options.actionScale?.referenceTorquePerAction)
+            ? options.actionScale.referenceTorquePerAction : 7.5; // 官方基线: kp=30 × action_scale=0.25
         const actionManual = options.actionScale?.manual?.[name]
             ?? (name === '髋滚转' ? (options.actionScale?.hipRollManual ?? 0.125)
                 : (options.actionScale?.manualDefault ?? 0.25));
-        const actionInfo = kp !== null ? deriveActionScale({
-            lower: jLo, upper: jHi, kp,
-            torqueLimit: torquePeak,
-            mode: options.actionScale?.mode || 'manual',
-            manual: actionManual,
-            actionRange: options.actionScale?.actionRange ?? 1.0
-        }) : null;
+        let actionInfo = null;
+        let recommendedScale = null;
+        if (kp !== null) {
+            recommendedScale = referenceTorquePerAction / kp;
+            if (matchReference) {
+                const matchInfo = deriveActionScale({
+                    lower: jLo, upper: jHi, kp, torqueLimit: torquePeak,
+                    mode: 'manual', manual: recommendedScale, actionRange: 1.0
+                });
+                matchInfo.mode = 'match';
+                matchInfo.formula = `参考每 action 力矩 ${referenceTorquePerAction} / kp = ${recommendedScale.toFixed(4)}`;
+                actionInfo = matchInfo;
+            } else {
+                actionInfo = deriveActionScale({
+                    lower: jLo, upper: jHi, kp,
+                    torqueLimit: torquePeak,
+                    mode: options.actionScale?.mode || 'manual',
+                    manual: actionManual,
+                    actionRange: options.actionScale?.actionRange ?? 1.0
+                });
+            }
+            actionInfo.recommendedValue = recommendedScale;
+            actionInfo.referenceTorquePerAction = referenceTorquePerAction;
+            actionInfo.noiseStd = noiseStd;
+            // One action unit = kp·action_scale N·m; PPO exploration scales action
+            // by init_noise_std, so torque jitter at 1σ = kp·action_scale·noiseStd.
+            actionInfo.noiseTorque = actionInfo.torquePerAction !== null
+                ? actionInfo.torquePerAction * noiseStd : null;
+            const torquePeakForNoise = torquePeak;
+            if (actionInfo.noiseTorque !== null && torquePeakForNoise !== null
+                && actionInfo.noiseTorque > torquePeakForNoise) {
+                warnings.push(`${name}：动作噪声 1σ 力矩 ${actionInfo.noiseTorque.toFixed(1)} N·m 超过峰值扭矩 ${torquePeakForNoise} N·m（建议降低 action_scale）`);
+            }
+        }
 
         const kpQ = kp !== null ? quantize(kp, proto.kp_bits, proto.kp_range) : null;
         const kdQ = kd !== null ? quantize(kd, proto.kd_bits, proto.kd_range) : null;
@@ -308,7 +339,7 @@ export function buildRlConfig(options) {
 
     const control = {
         control_type: 'P',
-        actionScaleMode: options.actionScale?.mode || 'manual',
+        actionScaleMode: matchReference ? 'match' : (options.actionScale?.mode || 'manual'),
         actionRange: options.actionScale?.actionRange ?? 1.0,
         actionClip: options.actionClip ?? 100.0,
         hipReduction: options.actionScale?.hipReduction ?? 1.0,
@@ -376,7 +407,7 @@ function buildTrainingSnippet({ pkg, groups, poseSection, control }) {
     lines.push(`    stiffness = {${stiff.join(', ')}}  # N·m/rad`);
     lines.push(`    damping = {${damp.join(', ')}}  # N·m·s/rad`);
     const scales = groups.map(g => g.actionScale
-        ? `'${g.name}': ${fmtNum(g.actionScale.value * (g.name === '髋滚转' ? control.hipReduction : 1), 4)}`
+        ? `'${g.name}': ${fmtNum(g.actionScale.value * (g.name === '髋滚转' && control.actionScaleMode !== 'match' ? control.hipReduction : 1), 4)}`
         : null).filter(Boolean);
     lines.push(`    action_scale = {${scales.join(', ')}}`);
     lines.push(`    hip_reduction = ${fmtNum(control.hipReduction, 3)}`);
@@ -384,12 +415,15 @@ function buildTrainingSnippet({ pkg, groups, poseSection, control }) {
     lines.push(`    decimation = ${control.decimation}`);
     lines.push('');
     lines.push('# --- 3) 关节级汇总 ---');
-    lines.push('# 关节组 | kp | kd | kd/kp | f_n(Hz) | 饱和误差(rad) | 每单位 action 力矩(N·m) | 关节限位余量');
+    lines.push('# 关节组 | kp | kd | kd/kp | f_n(Hz) | 饱和误差(rad) | 每单位 action 力矩(N·m) | 1σ 噪声力矩(N·m) | 建议 action_scale | 关节限位余量');
     for (const g of groups) {
         const sat = g.actionScale?.saturationError;
         const perAct = g.actionScale?.torquePerAction;
+        const noiseTorque = g.actionScale?.noiseTorque;
+        const recScale = g.actionScale?.recommendedValue;
         lines.push(`# ${g.name} | ${fmtNum(g.kp, 2)} | ${fmtNum(g.kd, 3)} | ${fmtNum(g.kd_over_kp, 4)} | ` +
-            `${fmtNum(g.f_n, 2)} | ${fmtNum(sat, 3)} | ${fmtNum(perAct, 2)} | ${g.velocityLimit !== null ? `vmax ${fmtNum(g.velocityLimit, 1)} rad/s` : 'vmax 未提供'}`);
+            `${fmtNum(g.f_n, 2)} | ${fmtNum(sat, 3)} | ${fmtNum(perAct, 2)} | ${fmtNum(noiseTorque, 2)} | ${fmtNum(recScale, 4)} | ` +
+            `${g.velocityLimit !== null ? `vmax ${fmtNum(g.velocityLimit, 1)} rad/s` : 'vmax 未提供'}`);
         if (g.actionScale) {
             lines.push(`#   action_scale 推导: ${g.actionScale.formula}; 1 action = ${fmtNum(g.actionScale.actionToDeg, 2)} deg`);
         }
@@ -433,6 +467,8 @@ export function rlSummaryRows(cfg) {
         'action_scale': g.actionScale ? g.actionScale.value.toFixed(4) : '—',
         '饱和误差 (rad)': g.actionScale?.saturationError != null ? g.actionScale.saturationError.toFixed(3) : '—',
         '每 action 力矩': g.actionScale?.torquePerAction != null ? g.actionScale.torquePerAction.toFixed(2) : '—',
+        '1σ 噪声力矩': g.actionScale?.noiseTorque != null ? g.actionScale.noiseTorque.toFixed(2) : '—',
+        '建议 action_scale': g.actionScale?.recommendedValue != null ? g.actionScale.recommendedValue.toFixed(4) : '—',
         '部署 kp/kd 整型': g.deploy ? `${g.deploy.kp_quant} / ${g.deploy.kd_quant}` : '—'
     }));
 }

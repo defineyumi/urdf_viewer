@@ -215,6 +215,47 @@ test('buildRlConfig accepts direct kp/kd even without URDF J_load or motor param
     assert.ok(cfg2.warnings.some(w => w.includes('J_total') || w.includes('缺')));
 });
 
+test('buildRlConfig reports action noise torque and recommends action_scale for reference torque', () => {
+    const pkg = lite3Package();
+    const cfg = buildRlConfig({
+        package: pkg,
+        model,
+        perGroup,
+        targetHeight: 0.35,
+        selectBandwidth: { '髋滚转': 6, '髋俯仰': 8, '膝': 14 },
+        groupLimits: { '膝': { effort: 36, velocity: 17.3 }, '髋俯仰': { effort: 24, velocity: 26.2 } },
+        actionScale: {
+            mode: 'manual', manualDefault: 0.25, hipRollManual: 0.125, hipReduction: 1,
+            referenceTorquePerAction: 7.5, noiseStd: 1.0, matchReference: false
+        }
+    });
+    const knee = cfg.groups.find(g => g.name === '膝');
+    // kp*action_scale = 604.58*0.25 = 151 N·m per action; 1σ noise torque same
+    assert.ok(Math.abs(knee.actionScale.torquePerAction - 604.58 * 0.25) < 0.1);
+    assert.ok(Math.abs(knee.actionScale.noiseTorque - knee.actionScale.torquePerAction) < 1e-9);
+    assert.ok(Math.abs(knee.actionScale.recommendedValue - 7.5 / knee.kp) < 1e-12);
+    // saturation threshold of the URDF knee effort (36 N·m) exceeded by one action unit
+    assert.ok(cfg.warnings.some(w => w.includes('膝：动作噪声 1σ 力矩')));
+
+    // match mode: action_scale = reference / kp, so noise torque == reference
+    const cfgMatch = buildRlConfig({
+        package: pkg,
+        model,
+        perGroup,
+        targetHeight: 0.35,
+        selectBandwidth: { '髋滚转': 6, '髋俯仰': 8, '膝': 14 },
+        actionScale: {
+            mode: 'manual', manualDefault: 0.25, hipRollManual: 0.125, hipReduction: 1.25,
+            referenceTorquePerAction: 7.5, noiseStd: 1.0, matchReference: true
+        }
+    });
+    for (const g of cfgMatch.groups) {
+        assert.ok(Math.abs(g.actionScale.torquePerAction - 7.5) < 1e-9, `${g.name} per-action=${g.actionScale.torquePerAction}`);
+    }
+    assert.ok(!cfgMatch.warnings.some(w => w.includes('动作噪声')));
+    assert.ok(cfgMatch.snippet.includes("'膝': 0.0124")); // 7.5/604.58 ≈ 0.0124
+});
+
 test('buildRlConfig uses URDF group limits for peak torque and velocity limit', () => {
     const pkg = lite3Package();
     const groupLimits = {

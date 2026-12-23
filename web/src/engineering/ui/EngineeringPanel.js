@@ -18,6 +18,7 @@ import { tune, tuningChecks, trainingSnippet } from '../tuner.js';
 import { buildRlConfig, rlSummaryRows } from '../rlConfig.js';
 import { sizeMotors, formatSizingMarkdown } from '../sizing.js';
 import { getStandingPose } from '../standingPoses.js';
+import { showToast } from './toast.js';
 
 const STORAGE_KEY = 'urdf_viewer_engineering_v1';
 const GROUPS = ['髋滚转', '髋俯仰', '膝', '轮'];
@@ -237,21 +238,17 @@ export class EngineeringPanel {
         const btn = document.getElementById('copy-pose-snippet-btn');
         if (!btn || btn._engBound) return;
         btn._engBound = true;
-        btn.addEventListener('click', () => this.copyPoseSnippetToButton(btn));
+        btn.addEventListener('click', () => this.copyPoseSnippetToButton());
     }
 
-    async copyPoseSnippetToButton(btn) {
-        const label = btn.querySelector('span') || btn;
-        if (!btn.dataset.origLabel) btn.dataset.origLabel = label.textContent;
-        const restore = () => { label.textContent = btn.dataset.origLabel; };
+    async copyPoseSnippetToButton() {
         if (!this.urdfModel) {
-            label.textContent = '先载入 URDF';
-        } else {
-            const ok = await copyText(this.buildPoseSnippet());
-            label.textContent = ok ? '已复制' : '请手动复制';
+            showToast('请先导入 URDF', { type: 'error' });
+            return;
         }
-        clearTimeout(btn._feedbackTimer);
-        btn._feedbackTimer = setTimeout(restore, 1500);
+        const ok = await copyText(this.buildPoseSnippet());
+        if (ok) showToast('复制成功', { type: 'success' });
+        else showToast('复制失败，请手动复制', { type: 'error' });
     }
 
     // ------------------------------------------------------------------ shell
@@ -990,12 +987,12 @@ export class EngineeringPanel {
             }
             case 'copy-pose-snippet': {
                 const text = this.buildPoseSnippet();
-                if (text && await copyText(text)) this.setStatus('已复制姿态片段');
+                if (text && await copyText(text)) showToast('复制成功', { type: 'success' });
                 return;
             }
             case 'copy-rl-snippet': {
                 const text = document.getElementById('eng-rl-snippet')?.value || '';
-                if (text && await copyText(text)) this.setStatus('已复制训练配置片段');
+                if (text && await copyText(text)) showToast('复制成功', { type: 'success' });
                 return;
             }
             case 'download-rl-snippet': {
@@ -1005,7 +1002,7 @@ export class EngineeringPanel {
             }
             case 'copy-deploy-snippet': {
                 const text = document.getElementById('eng-deploy-snippet')?.value || '';
-                if (text && await copyText(text)) this.setStatus('已复制部署参考');
+                if (text && await copyText(text)) showToast('复制成功', { type: 'success' });
                 return;
             }
             case 'run-sizing':
@@ -1022,7 +1019,7 @@ export class EngineeringPanel {
                 return;
             case 'copy-report': {
                 const md = this.buildReportMarkdown();
-                if (await copyText(md)) this.setStatus('已复制完整 Markdown 报告');
+                if (await copyText(md)) showToast('复制成功', { type: 'success' });
                 return;
             }
             case 'export-md':

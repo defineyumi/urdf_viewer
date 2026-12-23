@@ -160,6 +160,17 @@
     gap: 6px;
 }
 
+.eng-sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.eng-sec-head h4 {
+    margin: 0;
+}
+
 .eng-sec h4 {
     margin: 0;
     font-size: 12px;

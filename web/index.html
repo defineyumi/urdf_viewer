@@ -221,7 +221,7 @@
         #floating-joints-panel {
             top: calc(80px + 340px + 20px);
             left: 20px;
-            width: 360px;
+            width: 430px;
             height: calc(100vh - 80px - 340px - 40px);
             transition: all 0.4s var(--spring);
         }
@@ -1505,7 +1505,7 @@
         }
 
         #floating-joints-panel #unit-toggle button {
-            padding: 5px 12px;
+            padding: 5px 8px;
             background: transparent;
             border: 1px solid rgba(255, 255, 255, 0.1);
             border-radius: 10px;
@@ -1516,7 +1516,7 @@
             transition: all 0.3s var(--spring);
             white-space: nowrap;
             pointer-events: auto;
-            min-width: 42px;
+            min-width: 34px;
         }
 
         #floating-joints-panel #unit-toggle button.active {
@@ -1557,8 +1557,10 @@
             background: rgba(0, 0, 0, 0.06);
         }
 
-        #floating-joints-panel #reset-joints-btn {
-            padding: 5px 12px;
+        #floating-joints-panel #reset-joints-btn,
+        #floating-joints-panel #copy-pose-snippet-btn {
+            padding: 5px 8px;
+            width: auto;
             height: auto;
             background: transparent;
             border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1571,25 +1573,29 @@
             white-space: nowrap;
             flex-shrink: 0;
             pointer-events: auto;
-            min-width: 42px;
+            min-width: 34px;
         }
 
-        #floating-joints-panel #reset-joints-btn:hover {
+        #floating-joints-panel #reset-joints-btn:hover,
+        #floating-joints-panel #copy-pose-snippet-btn:hover {
             background: rgba(255, 255, 255, 0.1);
             color: var(--text-primary);
             transform: scale(1.05);
             box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
         }
 
-        #floating-joints-panel #reset-joints-btn:active {
+        #floating-joints-panel #reset-joints-btn:active,
+        #floating-joints-panel #copy-pose-snippet-btn:active {
             transform: scale(0.98);
         }
 
-        [data-theme="light"] #floating-joints-panel #reset-joints-btn {
+        [data-theme="light"] #floating-joints-panel #reset-joints-btn,
+        [data-theme="light"] #floating-joints-panel #copy-pose-snippet-btn {
             border-color: rgba(0, 0, 0, 0.1);
         }
 
-        [data-theme="light"] #floating-joints-panel #reset-joints-btn:hover {
+        [data-theme="light"] #floating-joints-panel #reset-joints-btn:hover,
+        [data-theme="light"] #floating-joints-panel #copy-pose-snippet-btn:hover {
             background: rgba(0, 0, 0, 0.05);
         }
 
@@ -1680,7 +1686,8 @@
         }
 
         #floating-joints-panel #ignore-limits {
-            padding: 5px 12px;
+            padding: 5px 8px;
+            width: auto;
             height: auto;
             background: transparent;
             border: 1px solid rgba(255, 255, 255, 0.1);
@@ -3052,6 +3059,9 @@
                         </button>
                         <button class="control-button active" id="ignore-limits" data-checked="true">
                             <span data-i18n="limits"></span>
+                        </button>
+                        <button class="control-button" id="copy-pose-snippet-btn" title="复制默认姿态片段">
+                            <span data-i18n="copyPose">复制姿态</span>
                         </button>
                         <button class="panel-maximize-btn" data-panel-id="floating-joints-panel">⛶</button>
                         <button class="panel-close-btn" data-panel="floating-joints-panel">✕</button>

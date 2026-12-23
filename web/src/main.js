@@ -24,6 +24,7 @@ import { EngineeringPanel } from './engineering/ui/EngineeringPanel.js';
 import { readFileContent } from './utils/FileUtils.js';
 import './ui/mobile-layout.css';
 import './ui/view-gizmo.css';
+import './ui/joint-groups.css';
 
 // Expose d3 globally for PanelManager
 window.d3 = d3;

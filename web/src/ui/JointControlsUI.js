@@ -16,6 +16,16 @@ export class JointControlsUI {
         this.poseController = null;
         this.unsubscribePose = null;
         this.jointControls = new Map();
+        this.groupControls = new Map();
+        this.individualView = null;
+        this.groupView = null;
+        this.modeToggle = null;
+        this.currentModel = null;
+        try {
+            this.controlMode = localStorage.getItem('urdf_viewer_joint_control_mode') === 'group' ? 'group' : 'single';
+        } catch {
+            this.controlMode = 'single';
+        }
     }
 
     setPoseController(poseController) {
@@ -42,10 +52,47 @@ export class JointControlsUI {
 
     updateJointDisplay(jointName, value) {
         const control = this.jointControls.get(jointName);
-        if (!control) return;
-        const { slider, updateValue } = control;
-        slider.value = value;
-        updateValue();
+        if (control) {
+            const { slider, updateValue } = control;
+            slider.value = value;
+            updateValue();
+        }
+        this.updateGroupDisplaysForJoint(jointName);
+    }
+
+    /**
+     * Refresh every group control whose slider/input depends on the given joint.
+     */
+    updateGroupDisplaysForJoint(jointName) {
+        this.groupControls.forEach((control) => {
+            if (!control.joints.some(j => j.name === jointName)) return;
+            const first = control.joints[0];
+            const value = first.currentValue ?? 0;
+            control.slider.value = value;
+            control.lastValue = parseFloat(control.slider.value);
+            control.updateValue();
+        });
+    }
+
+    refreshAllGroupDisplays() {
+        this.groupControls.forEach((control) => {
+            const first = control.joints[0];
+            const value = first.currentValue ?? 0;
+            control.slider.value = value;
+            control.lastValue = parseFloat(control.slider.value);
+            if (control.updateValue) control.updateValue();
+            if (control.updateLabels) control.updateLabels();
+        });
+    }
+
+    applyControlMode() {
+        if (this.individualView) this.individualView.style.display = this.controlMode === 'single' ? '' : 'none';
+        if (this.groupView) this.groupView.style.display = this.controlMode === 'group' ? '' : 'none';
+        if (this.modeToggle) {
+            this.modeToggle.querySelectorAll('button').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.mode === this.controlMode);
+            });
+        }
     }
 
     /**
@@ -180,6 +227,11 @@ export class JointControlsUI {
 
         container.innerHTML = '';
         this.jointControls.clear();
+        this.groupControls.clear();
+        this.individualView = null;
+        this.groupView = null;
+        this.modeToggle = null;
+        this.currentModel = model;
         if (model?.constraints?.size) {
             const status = document.createElement('div');
             status.id = 'constraint-status';
@@ -226,11 +278,233 @@ export class JointControlsUI {
 
         const orderedJoints = Array.from(model.joints.values());
         if (model.constraints?.size) orderedJoints.sort((a, b) => Number(!!b.actuated) - Number(!!a.actuated));
+
+        // Mode toggle: single joint vs grouped by joint type across legs
+        const toggle = document.createElement('div');
+        toggle.className = 'joint-mode-toggle';
+        const t = (key, fallback) => (window.i18n?.t?.(key) || fallback);
+        const btnSingle = document.createElement('button');
+        btnSingle.type = 'button';
+        btnSingle.dataset.mode = 'single';
+        btnSingle.textContent = t('jointModeSingle', '单个关节');
+        const btnGroup = document.createElement('button');
+        btnGroup.type = 'button';
+        btnGroup.dataset.mode = 'group';
+        btnGroup.textContent = t('jointModeGroup', '分组控制');
+        [btnSingle, btnGroup].forEach(btn => {
+            btn.addEventListener('click', () => {
+                this.controlMode = btn.dataset.mode;
+                try { localStorage.setItem('urdf_viewer_joint_control_mode', this.controlMode); } catch { /* ignore */ }
+                this.applyControlMode();
+            });
+            toggle.appendChild(btn);
+        });
+        this.modeToggle = toggle;
+
+        this.individualView = document.createElement('div');
+        this.individualView.className = 'joint-individual-view';
+        this.groupView = document.createElement('div');
+        this.groupView.className = 'joint-group-view';
+
         orderedJoints.forEach((joint) => {
             if (!isScalarJoint(joint)) return;
             const control = this.createJointControl(joint, model);
-            container.appendChild(control);
+            this.individualView.appendChild(control);
         });
+        this.renderGroupControls(model, orderedJoints);
+
+        container.appendChild(toggle);
+        container.appendChild(this.individualView);
+        container.appendChild(this.groupView);
+        this.applyControlMode();
+    }
+
+    /**
+     * Group key: strip leg prefix (FL_, FR_, HL_, HR_, RL_, RR_, LF_, RF_, LH_, RH_, BL_, BR_)
+     * so that the four knees / four thighs etc. share one control.
+     */
+    static groupKeyOf(jointName) {
+        const m = /^(?:FL|FR|HL|HR|RL|RR|LF|RF|LH|RH|BL|BR)[_-](.+)$/i.exec(jointName);
+        return m ? m[1] : jointName;
+    }
+
+    renderGroupControls(model, orderedJoints) {
+        this.groupView.innerHTML = '';
+        this.groupControls.clear();
+        const scalar = orderedJoints.filter(isScalarJoint);
+        const groups = new Map();
+        scalar.forEach((joint) => {
+            const key = JointControlsUI.groupKeyOf(joint.name);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(joint);
+        });
+        groups.forEach((joints, key) => {
+            this.groupView.appendChild(this.createGroupControl(key, joints, model));
+        });
+    }
+
+    static limitsOf(joint) {
+        const limits = joint.limits || {};
+        let lower = limits.lower !== undefined && limits.lower !== null ? limits.lower : -Math.PI;
+        let upper = limits.upper !== undefined && limits.upper !== null ? limits.upper : Math.PI;
+        if (joint.type === 'continuous') { lower = -Math.PI; upper = Math.PI; }
+        return { lower, upper };
+    }
+
+    applyJointValues(joints, model, values) {
+        joints.forEach((joint, i) => {
+            const v = values[i];
+            if (this.poseController) {
+                this.poseController.setJointValue(joint.name, v, { source: 'user', commit: false });
+            } else {
+                ModelLoaderFactory.setJointAngle(model, joint.name, v, this.sceneManager?.ignoreLimits);
+                joint.currentValue = v;
+            }
+        });
+        if (!this.poseController) {
+            this.sceneManager?.constraintManager?.applyConstraints?.(model, joints);
+            this.sceneManager?.redraw?.();
+            this.sceneManager?.render?.();
+            this.sceneManager?.onMeasurementUpdate?.();
+        }
+    }
+
+    createGroupControl(groupKey, joints, model) {
+        const first = joints[0];
+        const div = document.createElement('div');
+        div.className = 'joint-control joint-control--group';
+
+        const header = document.createElement('div');
+        header.className = 'joint-header';
+        const name = document.createElement('div');
+        name.className = 'joint-name';
+        name.textContent = `${groupKey} ×${joints.length}`;
+        name.title = joints.map(j => j.name).join('\n');
+        header.appendChild(name);
+
+        const sliderRow = document.createElement('div');
+        sliderRow.className = 'joint-slider-row';
+
+        let lower = Infinity;
+        let upper = -Infinity;
+        joints.forEach(j => {
+            const l = JointControlsUI.limitsOf(j);
+            lower = Math.min(lower, l.lower);
+            upper = Math.max(upper, l.upper);
+        });
+        if (this.sceneManager?.ignoreLimits) { lower = -Math.PI * 2; upper = Math.PI * 2; }
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.className = 'joint-slider joint-group-slider';
+        slider.setAttribute('data-group', groupKey);
+        slider.min = lower;
+        slider.max = upper;
+        slider.step = (upper - lower) / 1000;
+        let initialValue = first.currentValue !== undefined ? first.currentValue : (lower + upper) / 2;
+        slider.value = initialValue;
+
+        const minLabel = document.createElement('input');
+        minLabel.type = 'number';
+        minLabel.className = 'joint-limit-min joint-limit-static';
+        minLabel.disabled = true;
+        minLabel.tabIndex = -1;
+
+        const maxLabel = document.createElement('input');
+        maxLabel.type = 'number';
+        maxLabel.className = 'joint-limit-max joint-limit-static';
+        maxLabel.disabled = true;
+        maxLabel.tabIndex = -1;
+
+        const valueInput = document.createElement('input');
+        valueInput.type = 'number';
+        valueInput.className = 'joint-value-input';
+        valueInput.step = '0.01';
+
+        const valueUnit = document.createElement('span');
+        valueUnit.className = 'joint-value-unit';
+        valueUnit.textContent = this.getJointUnit(first);
+
+        const updateLabels = () => {
+            const decimals = this.getDisplayDecimals(first);
+            minLabel.value = this.toDisplayValue(first, parseFloat(slider.min)).toFixed(decimals);
+            maxLabel.value = this.toDisplayValue(first, parseFloat(slider.max)).toFixed(decimals);
+        };
+        const updateValueInput = () => {
+            const value = first.currentValue ?? parseFloat(slider.value);
+            valueInput.value = this.toDisplayValue(first, value).toFixed(this.getDisplayDecimals(first));
+        };
+        updateLabels();
+        updateValueInput();
+
+        const controlState = {
+            joints, slider, lastValue: parseFloat(slider.value),
+            updateValue: updateValueInput, updateLabels
+        };
+        this.groupControls.set(groupKey, controlState);
+
+        slider.addEventListener('input', () => {
+            const newValue = parseFloat(slider.value);
+            const delta = newValue - controlState.lastValue;
+            controlState.lastValue = newValue;
+            if (Math.abs(delta) > 1e-12) {
+                const values = joints.map(j => (j.currentValue ?? 0) + delta);
+                this.applyJointValues(joints, model, values);
+            }
+            updateValueInput();
+            this.sceneManager.redraw();
+        });
+        slider.addEventListener('change', () => {
+            joints.forEach(j => this.poseController?.commitJointValue(j.name, { source: 'user' }));
+            this.sceneManager.render();
+            this.sceneManager.onMeasurementUpdate?.();
+        });
+        slider.addEventListener('mousedown', () => {
+            this.sceneManager.axesManager?.showOnlyJointAxis(first);
+        });
+        slider.addEventListener('mouseup', () => {
+            this.sceneManager.axesManager?.restoreAllJointAxes();
+        });
+
+        valueInput.addEventListener('change', () => {
+            let inputValue = parseFloat(valueInput.value);
+            if (isNaN(inputValue)) { updateValueInput(); return; }
+            let target = this.fromDisplayValue(first, inputValue);
+            target = Math.max(parseFloat(slider.min), Math.min(parseFloat(slider.max), target));
+            const delta = target - (first.currentValue ?? 0);
+            const values = joints.map(j => (j.currentValue ?? 0) + delta);
+            this.applyJointValues(joints, model, values);
+            const applied = first.currentValue ?? target;
+            slider.value = applied;
+            controlState.lastValue = parseFloat(slider.value);
+            updateValueInput();
+            joints.forEach(j => this.poseController?.commitJointValue(j.name, { source: 'user' }));
+            this.sceneManager.redraw();
+            this.sceneManager.render();
+            this.sceneManager.onMeasurementUpdate?.();
+        });
+
+        div.appendChild(header);
+        div.appendChild(sliderRow);
+        const sliderContainer = document.createElement('div');
+        sliderContainer.className = 'joint-slider-container';
+        sliderContainer.appendChild(slider);
+        const valueInputContainer = document.createElement('div');
+        valueInputContainer.className = 'joint-value-input-container';
+        valueInputContainer.appendChild(valueInput);
+        valueInputContainer.appendChild(valueUnit);
+        sliderRow.appendChild(minLabel);
+        sliderRow.appendChild(sliderContainer);
+        sliderRow.appendChild(maxLabel);
+        sliderRow.appendChild(valueInputContainer);
+
+        div._updateDisplay = () => {
+            updateValueInput();
+            updateLabels();
+            valueUnit.textContent = this.getJointUnit(first);
+        };
+
+        return div;
     }
 
     /**
@@ -728,6 +1002,7 @@ export class JointControlsUI {
         });
 
         this.poseController?.projectConstraints(Array.from(model.joints.values()).filter(isScalarJoint));
+        this.refreshAllGroupDisplays();
         this.sceneManager.render();
 
         // Trigger measurement update
@@ -771,6 +1046,26 @@ export class JointControlsUI {
                     control._updateDisplay();
                 }
             }
+        });
+
+        // Group sliders use the union of member joint limits
+        this.groupControls.forEach((control) => {
+            let lower = Infinity;
+            let upper = -Infinity;
+            control.joints.forEach(j => {
+                const l = JointControlsUI.limitsOf(j);
+                lower = Math.min(lower, l.lower);
+                upper = Math.max(upper, l.upper);
+            });
+            if (ignoreLimits) { lower = -Math.PI * 2; upper = Math.PI * 2; }
+            control.slider.min = lower;
+            control.slider.max = upper;
+            control.slider.step = (upper - lower) / 1000;
+            const first = control.joints[0];
+            control.slider.value = first.currentValue ?? 0;
+            control.lastValue = parseFloat(control.slider.value);
+            const groupDiv = control.slider.closest('.joint-control');
+            if (groupDiv && groupDiv._updateDisplay) groupDiv._updateDisplay();
         });
     }
 }

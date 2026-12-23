@@ -1,0 +1,55 @@
+/* Joint panel: grouped vs single joint control */
+
+.joint-mode-toggle {
+    display: flex;
+    gap: 4px;
+    margin: 0 0 8px 0;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="light"] .joint-mode-toggle {
+    background: rgba(0, 0, 0, 0.05);
+}
+
+.joint-mode-toggle button {
+    flex: 1;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.joint-mode-toggle button.active {
+    background: var(--accent);
+    color: #fff;
+}
+
+.joint-mode-toggle button:hover:not(.active) {
+    color: var(--text-primary);
+    background: rgba(128, 128, 128, 0.16);
+}
+
+.joint-control--group {
+    border-left: 2px solid var(--accent);
+}
+
+.joint-control--group .joint-limit-static {
+    opacity: 0.65;
+    pointer-events: none;
+    border-color: transparent;
+    background: transparent;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.joint-control--group .joint-limit-static::-webkit-outer-spin-button,
+.joint-control--group .joint-limit-static::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}

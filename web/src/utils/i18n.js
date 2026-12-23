@@ -97,6 +97,10 @@ export const translations = {
         'degree': '角度',
         'reset': '重置',
         'limits': '限位',
+        'copyPose': '复制姿态',
+        'copyPoseTitle': '复制默认姿态片段（default_joint_angles / base_height / clearance）',
+        'jointModeSingle': '单个关节',
+        'jointModeGroup': '分组控制',
 
         // MuJoCo 仿真
         'mujocoReset': '重置',
@@ -289,6 +293,10 @@ export const translations = {
         'degree': 'Degree',
         'reset': 'Reset',
         'limits': 'Limits',
+        'copyPose': 'Copy Pose',
+        'copyPoseTitle': 'Copy default pose snippet (default_joint_angles / base_height / clearance)',
+        'jointModeSingle': 'Single',
+        'jointModeGroup': 'Group',
 
         // MuJoCo simulation
         'mujocoReset': 'Reset',

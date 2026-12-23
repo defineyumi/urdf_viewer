@@ -186,6 +186,7 @@
 
     #floating-joints-panel #unit-toggle button,
     #floating-joints-panel #reset-joints-btn,
+    #floating-joints-panel #copy-pose-snippet-btn,
     #floating-joints-panel #ignore-limits {
         min-height: 36px;
         height: auto;

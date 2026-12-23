@@ -103,15 +103,21 @@ async function copyText(text) {
         const ta = document.createElement('textarea');
         ta.value = text;
         ta.style.position = 'fixed';
-        ta.style.opacity = '0';
+        ta.style.left = '-9999px';
         document.body.appendChild(ta);
+        ta.focus();
         ta.select();
+        ta.setSelectionRange(0, text.length);
         const ok = document.execCommand('copy');
         ta.remove();
-        return ok;
-    } catch {
-        return false;
-    }
+        if (ok) return true;
+    } catch { /* fall through */ }
+    // Last resort: let the user copy manually (clipboard API can be blocked when
+    // the document is not focused or the browser denies the permission).
+    try {
+        window.prompt('浏览器不允许自动写入剪贴板，请手动复制：', text);
+    } catch { /* ignore */ }
+    return false;
 }
 
 const VERDICT_MARK = { pass: '通过', warn: '警告', fail: '不通过', info: '信息', skip: '跳过' };
@@ -156,6 +162,7 @@ export class EngineeringPanel {
         this.lastReport = null;
         this.lastTuned = null;
         this._readoutTimer = null;
+        this._autoSolveTimer = null;
 
         this.restoreState();
         this._unsubPose = this.poseController?.subscribe?.((event) => this._onPoseChanged(event));
@@ -220,9 +227,31 @@ export class EngineeringPanel {
         if (!this.root) return;
         this.root.innerHTML = this.buildShell();
         this.bindEvents();
+        this.bindCopySnippetButton();
         this.renderParamsEditor();
         this.renderModelInfo();
         this.renderActiveTab();
+    }
+
+    bindCopySnippetButton() {
+        const btn = document.getElementById('copy-pose-snippet-btn');
+        if (!btn || btn._engBound) return;
+        btn._engBound = true;
+        btn.addEventListener('click', () => this.copyPoseSnippetToButton(btn));
+    }
+
+    async copyPoseSnippetToButton(btn) {
+        const label = btn.querySelector('span') || btn;
+        if (!btn.dataset.origLabel) btn.dataset.origLabel = label.textContent;
+        const restore = () => { label.textContent = btn.dataset.origLabel; };
+        if (!this.urdfModel) {
+            label.textContent = '先载入 URDF';
+        } else {
+            const ok = await copyText(this.buildPoseSnippet());
+            label.textContent = ok ? '已复制' : '请手动复制';
+        }
+        clearTimeout(btn._feedbackTimer);
+        btn._feedbackTimer = setTimeout(restore, 1500);
     }
 
     // ------------------------------------------------------------------ shell
@@ -283,6 +312,20 @@ export class EngineeringPanel {
             if (target.dataset.selectOpt) { this.onSelectOptChanged(target); return; }
             if (target.dataset.legGround) { this.onLegGroundChanged(target); return; }
         });
+        // 姿态与高度页：输入即改参数，无需点按钮；输入过程中不重建 DOM，只刷新派生值并延时求解
+        root.addEventListener('input', (e) => {
+            const t = e.target;
+            if (!t || !t.dataset) return;
+            if (this.tab !== 'pose') return;
+            if (t.dataset.opt) {
+                this.applyOptInput(t);
+                this.refreshPoseDerived();
+                this.scheduleAutoSolve();
+            } else if (t.dataset.legGround) {
+                this.applyLegGroundInput(t);
+                this.scheduleAutoSolve();
+            }
+        });
     }
 
     onParamChanged(input) {
@@ -300,7 +343,7 @@ export class EngineeringPanel {
         this.renderActiveTab();
     }
 
-    onOptChanged(input) {
+    applyOptInput(input) {
         const path = input.dataset.opt;
         const value = opt(input.value);
         if (path.startsWith('fNByGroup.')) {
@@ -311,7 +354,16 @@ export class EngineeringPanel {
         }
         this.saveState();
         this.invalidateResults();
-        this.renderActiveTab();
+    }
+
+    onOptChanged(input) {
+        this.applyOptInput(input);
+        if (this.tab === 'pose') {
+            this.refreshPoseDerived();
+            this.scheduleAutoSolve();
+        } else {
+            this.renderActiveTab();
+        }
     }
 
     onSelectOptChanged(input) {
@@ -321,14 +373,19 @@ export class EngineeringPanel {
         this.renderActiveTab();
     }
 
-    onLegGroundChanged(input) {
+    applyLegGroundInput(input) {
         const foot = input.dataset.legGround;
         const value = opt(input.value);
         if (value === null || Math.abs(value) < 1e-9) delete this.opts.legGroundHeights[foot];
         else this.opts.legGroundHeights[foot] = value;
         this.saveState();
         this.invalidateResults();
-        this.renderActiveTab();
+    }
+
+    onLegGroundChanged(input) {
+        this.applyLegGroundInput(input);
+        if (this.tab === 'pose') this.scheduleAutoSolve();
+        else this.renderActiveTab();
     }
 
     invalidateResults() {
@@ -462,6 +519,7 @@ export class EngineeringPanel {
         if (this._readoutTimer) return;
         this._readoutTimer = setTimeout(() => {
             this._readoutTimer = null;
+        this._autoSolveTimer = null;
             this.invalidateResults();
             if (this.tab === 'pose') this.renderActiveTab();
         }, 80);
@@ -523,70 +581,36 @@ export class EngineeringPanel {
     renderPoseTab() {
         const model = this.urdfModel;
         if (!model) {
-            return `<div class="eng-sec">未加载 URDF 模型。请在面板顶部选择内置机器人，或拖入含 .urdf / meshes 的文件夹。</div>`;
+            return `<div class="eng-sec">未加载 URDF 模型。请把含 .urdf 与网格文件的文件夹（或 URDF 文件）拖入窗口。</div>`;
         }
         const pose = this.getCurrentPose();
         const contacts = computeFootContacts(model, pose);
         const height = contacts.length ? Math.min(...contacts.map(c => c.clearance)) : 0;
         const footLinks = contacts.map(c => c.name);
-        const rows = contacts.map(c => [
-            c.name,
-            fmt(c.rel[0], 4),
-            fmt(c.rel[1], 4),
-            fmt(c.rel[2], 4),
-            fmt(c.clearance, 4),
-            c.geometry
-        ]);
         const H = numOrNull(this.opts.targetHeight);
         const stepH = numOrNull(this.opts.stepHeight) ?? 0;
         const margin = numOrNull(this.opts.clearanceMargin) ?? 0.03;
         const clearanceTarget = H !== null ? -(H - stepH - margin) : null;
         const range = reachableHeightRange(model, numOrNull(this.opts.xf) ?? 0);
 
-        let solHtml = '';
-        const sol = this.lastPoseSolution;
-        if (sol) {
-            const solRows = sol.legs.map(l => [
-                l.foot,
-                `${l.jointNames[0]} = ${fmt(l.q1, 4)}`,
-                `${l.jointNames[1]} = ${fmt(l.q2, 4)}`,
-                fmt(l.residual, 6),
-                l.method === 'analytic' ? '解析 2R' : '数值',
-                l.withinLimits ? '限位内' : '超限位'
-            ]);
-            solHtml = `
-                <div class="eng-sec">
-                    <h4>反算结果：H = ${fmt(sol.height, 4)} m</h4>
-                    ${simpleTable(['足端', '髋俯仰 Q1', '膝 Q2', '残差 (m)', '求解方式', '限位'], solRows)}
-                    ${sol.legs.some(l => !l.withinLimits)
-                    ? `<div class="eng-warn">部分关节角超出 URDF 限位（标红的解仅作姿态参考，训练前需调整站高或台阶高度）</div>` : ''}
-                    <div class="eng-subtle">软限位余量（soft_dof_pos_limit=${fmt(numOrNull(this.opts.softDofPosLimit) ?? 0.9, 2)}）：</div>
-                    ${this.softLimitRows(sol)}
-                </div>`;
-        }
-
         const groundInputs = footLinks.map(foot => {
             const val = this.opts.legGroundHeights?.[foot];
             return `<label>${esc(foot)} 地面高度 <input type="number" step="0.01" data-leg-ground="${esc(foot)}" value="${val !== undefined ? val : ''}" placeholder="0"></label>`;
         }).join('');
 
-        const poseSnippet = sol ? `default_joint_angles = {\n` +
-            Object.entries(sol.pose).map(([k, v]) => `    '${k}': ${Number(v.toFixed(6))},`).join('\n') + `\n}\n` +
-            `init_state.pos[2] = ${fmt(H, 4)}\nbase_height_target_normal = ${fmt(H, 4)}\nclearance_height_target = ${fmt(clearanceTarget, 4)}` : '';
-
         return `
         <div class="eng-sec">
             <h4>实时读数（当前 3D 姿态）</h4>
             <div class="eng-kv">
-                <span>机身高度（root 离地）</span><b>${fmt(height, 4)} m</b>
-                <span>可达站立高度（xf≈0，URDF 限位内）</span><b>${fmt(range.min, 3)} ~ ${fmt(range.max, 3)} m</b>
-                <span>足端数量 / 足半径</span><b>${contacts.length} / ${fmt(footRadius(model, footLinks), 4)} m</b>
+                <span>机身高度（root 离地）</span><b id="eng-live-height">${fmt(height, 4)} m</b>
+                <span>可达站立高度（xf≈0，URDF 限位内）</span><b id="eng-live-range">${fmt(range.min, 3)} ~ ${fmt(range.max, 3)} m</b>
             </div>
-            ${simpleTable(['足端', '接触点 x', '接触点 y', '接触点 z', '离地间隙', '几何'], rows)}
-            <div class="eng-subtle">高度定义：root 原点到各足端碰撞体最低点的竖直距离，取最小值（平地支撑）。</div>
         </div>
         <div class="eng-sec">
-            <h4>反算姿态（机身高度 → 关节角）</h4>
+            <div class="eng-sec-head">
+                <h4>反算姿态（机身高度 → 关节角）</h4>
+                <button type="button" data-action="preset-pose">套用预设站姿</button>
+            </div>
             <div class="eng-row">
                 <label>目标机身高度 H (m) <input type="number" step="0.005" data-opt="targetHeight" value="${this.opts.targetHeight ?? ''}"></label>
                 <label>足端水平偏移 xf (m) <input type="number" step="0.005" data-opt="xf" value="${this.opts.xf ?? ''}"></label>
@@ -594,47 +618,94 @@ export class EngineeringPanel {
                 <label>越台余量 c (m) <input type="number" step="0.005" data-opt="clearanceMargin" value="${this.opts.clearanceMargin ?? ''}"></label>
             </div>
             <div class="eng-row">${groundInputs}</div>
-            <div class="eng-row">
-                <button type="button" class="primary" data-action="solve-pose">求解并应用到 3D</button>
-                <button type="button" data-action="preset-pose">套用预设站姿</button>
-            </div>
             <div class="eng-kv">
-                <span>base_height_target_normal</span><b>${fmt(H, 4)}</b>
-                <span>clearance_height_target = -(H - h_step - c)</span><b>${fmt(clearanceTarget, 4)}</b>
+                <span>base_height_target_normal</span><b id="eng-base-target">${fmt(H, 4)}</b>
+                <span>clearance_height_target = -(H - h_step - c)</span><b id="eng-clearance-target">${fmt(clearanceTarget, 4)}</b>
             </div>
-            <div class="eng-subtle">逆解约定：矢状面 2R（HipY + Knee），接触点 = 踝点竖直向下减足端半径；多腿处于不同台阶时用上面的"地面高度"逐足设置。</div>
         </div>
-        ${solHtml}
-        ${poseSnippet ? `<div class="eng-sec"><h4>默认姿态片段</h4><textarea class="eng-snippet" id="eng-pose-snippet" readonly>${esc(poseSnippet)}</textarea>
-            <div class="eng-row"><button type="button" data-action="copy-pose-snippet">复制姿态片段</button></div></div>` : ''}
         `;
     }
 
-    softLimitRows(sol) {
-        if (!this.urdfModel) return '';
-        const soft = softJointLimits(this.urdfModel, numOrNull(this.opts.softDofPosLimit) ?? 0.9);
-        const rows = [];
-        for (const leg of sol.legs) {
-            const names = leg.jointNames;
-            const vals = [leg.q1, leg.q2];
-            names.forEach((name, i) => {
-                const lim = soft[name];
-                if (!lim) return;
-                const v = vals[i];
-                const marginLo = v - lim.lower;
-                const marginHi = lim.upper - v;
-                rows.push([
-                    name, fmt(v, 4),
-                    `${fmt(lim.lower, 3)} ~ ${fmt(lim.upper, 3)}`,
-                    fmt(marginLo, 3), fmt(marginHi, 3),
-                    marginLo < -1e-4 || marginHi < -1e-4 ? '超出软限位' : 'OK'
-                ]);
-            });
+    refreshPoseDerived() {
+        if (!this.urdfModel) return;
+        const H = numOrNull(this.opts.targetHeight);
+        const stepH = numOrNull(this.opts.stepHeight) ?? 0;
+        const margin = numOrNull(this.opts.clearanceMargin) ?? 0.03;
+        const clearanceTarget = H !== null ? -(H - stepH - margin) : null;
+        const baseEl = document.getElementById('eng-base-target');
+        if (baseEl) baseEl.textContent = fmt(H, 4);
+        const clrEl = document.getElementById('eng-clearance-target');
+        if (clrEl) clrEl.textContent = fmt(clearanceTarget, 4);
+        const heightEl = document.getElementById('eng-live-height');
+        const rangeEl = document.getElementById('eng-live-range');
+        if (heightEl && rangeEl) {
+            const pose = this.getCurrentPose();
+            const contacts = computeFootContacts(this.urdfModel, pose);
+            const height = contacts.length ? Math.min(...contacts.map(c => c.clearance)) : 0;
+            const range = reachableHeightRange(this.urdfModel, numOrNull(this.opts.xf) ?? 0);
+            heightEl.textContent = `${fmt(height, 4)} m`;
+            rangeEl.textContent = `${fmt(range.min, 3)} ~ ${fmt(range.max, 3)} m`;
         }
-        // dedupe by joint name (4 legs have identical values for symmetric robots)
-        const seen = new Set();
-        const unique = rows.filter(r => (seen.has(r[0]) ? false : (seen.add(r[0]), true)));
-        return simpleTable(['关节', '求解角', '软限位', '到下界余量', '到上界余量', '状态'], unique);
+    }
+
+    scheduleAutoSolve() {
+        if (!this.urdfModel) return;
+        clearTimeout(this._autoSolveTimer);
+        this._autoSolveTimer = setTimeout(() => {
+            this._autoSolveTimer = null;
+            this.applyPoseFromInputs();
+        }, 200);
+    }
+
+    applyPoseFromInputs() {
+        if (!this.urdfModel) return null;
+        const H = numOrNull(this.opts.targetHeight);
+        if (H === null || H <= 0) {
+            this.setStatus('目标机身高度必须为正数', true);
+            return null;
+        }
+        let sol;
+        try {
+            sol = solveStandPose(this.urdfModel, {
+                height: H,
+                xf: numOrNull(this.opts.xf) ?? 0,
+                legGroundHeights: this.cleanLegGround()
+            });
+        } catch (err) {
+            this.setStatus(`姿态求解失败：${err.message}`, true);
+            return null;
+        }
+        this.invalidateResults();
+        this.lastPoseSolution = sol;
+        this.poseController?.applyPose?.(sol.pose, { source: 'engineering', ignoreLimits: true });
+        this.refreshPoseDerived();
+        const warnings = [];
+        if (sol.legs.some(l => !l.withinLimits)) warnings.push('部分关节角超出 URDF 限位');
+        if (sol.maxResidual > 1e-3) warnings.push(`逆解残差 ${sol.maxResidual.toExponential(2)} m（姿态不可达）`);
+        if (warnings.length) this.setStatus(`已应用姿态（注意：${warnings.join('；')}）`, true);
+        else this.setStatus(`已应用姿态：H = ${fmt(H, 4)} m`);
+        return sol;
+    }
+
+    buildPoseSnippet() {
+        if (!this.urdfModel) return '';
+        const pose = this.getCurrentPose();
+        const H = numOrNull(this.opts.targetHeight);
+        const stepH = numOrNull(this.opts.stepHeight) ?? 0;
+        const margin = numOrNull(this.opts.clearanceMargin) ?? 0.03;
+        const clearance = H !== null ? -(H - stepH - margin) : null;
+        const scalar = this.urdfModel.joints.filter(j => ['revolute', 'continuous', 'prismatic'].includes(j.type));
+        const lines = ['default_joint_angles = {'];
+        for (const j of scalar) {
+            lines.push(`    '${j.name}': ${Number((pose[j.name] ?? 0).toFixed(6))},`);
+        }
+        lines.push('}');
+        if (H !== null) {
+            lines.push(`init_state.pos[2] = ${fmt(H, 4)}`);
+            lines.push(`base_height_target_normal = ${fmt(H, 4)}`);
+            lines.push(`clearance_height_target = ${fmt(clearance, 4)}`);
+        }
+        return lines.join('\n');
     }
 
     // ---- RL tab ----
@@ -894,25 +965,6 @@ export class EngineeringPanel {
             case 'autofill':
                 this.autoFillFromUrdf();
                 return;
-            case 'solve-pose': {
-                if (!this.urdfModel) throw new Error('请先加载 URDF 模型');
-                const H = numOrNull(this.opts.targetHeight);
-                if (H === null || H <= 0) throw new Error('目标机身高度必须为正数');
-                const sol = solveStandPose(this.urdfModel, {
-                    height: H,
-                    xf: numOrNull(this.opts.xf) ?? 0,
-                    legGroundHeights: this.cleanLegGround()
-                });
-                this.lastPoseSolution = sol;
-                if (this.poseController?.applyPose) {
-                    this.poseController.applyPose(sol.pose, { source: 'engineering', ignoreLimits: true });
-                }
-                this.invalidateResults();
-                this.lastPoseSolution = sol;
-                this.renderActiveTab();
-                this.setStatus(`已求解并应用姿态：H=${fmt(H, 4)} m，最大残差 ${sol.maxResidual.toExponential(2)} m`);
-                return;
-            }
             case 'preset-pose': {
                 if (!this.urdfModel) throw new Error('请先加载 URDF 模型');
                 const preset = getStandingPose(this.urdfModel.name, this.fileName);
@@ -923,13 +975,21 @@ export class EngineeringPanel {
                 }
                 if (!Object.keys(pose).length) throw new Error('预设关节名与当前 URDF 不匹配');
                 this.poseController?.applyPose?.(pose, { source: 'engineering', ignoreLimits: true });
+                const currentPose = { ...this.getCurrentPose(), ...pose };
+                const h = computeStandHeight(this.urdfModel, currentPose);
+                if (h > 0.01 && Number.isFinite(h)) {
+                    this.opts.targetHeight = Number(h.toFixed(4));
+                    const input = document.querySelector('input[data-opt="targetHeight"]');
+                    if (input) input.value = String(this.opts.targetHeight);
+                }
+                this.saveState();
                 this.invalidateResults();
                 this.renderActiveTab();
                 this.setStatus('已套用预设站姿');
                 return;
             }
             case 'copy-pose-snippet': {
-                const text = document.getElementById('eng-pose-snippet')?.value || '';
+                const text = this.buildPoseSnippet();
                 if (text && await copyText(text)) this.setStatus('已复制姿态片段');
                 return;
             }

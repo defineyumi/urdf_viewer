@@ -41,13 +41,14 @@ cd /home/cjl/urdf_viewer/web
   可达站立高度范围（按 URDF 关节限位扫描，足端位于髋正下方 ±5cm 内）。
 - **反算姿态**：输入目标机身高度 H、足端水平偏移 xf、台阶高度 h_step、越台余量 c，
   以及每个足端的地面高度（如前腿踩 20cm 台阶时只填 FL/FR 的地面高度 0.2），
-  点「求解并应用到 3D」。
+  填入后自动求解并应用到 3D；右上角「套用预设站姿」恢复各机型默认站立姿态。
   - 矢状面 2R 解析逆解（HipY + Knee，接触点 = 踝点竖直向下减足端半径）；
     非标准结构或无解析解时自动回退到阻尼最小二乘数值逆解。
-  - 显示残差、求解方式、是否在硬限位内、相对软限位（`soft_dof_pos_limit`）的余量。
-  - 输出 `default_joint_angles`、`init_state.pos[2]`、`base_height_target_normal`、
-    `clearance_height_target = -(H - h_step - c)` 片段，可一键复制。
-- 「套用预设站姿」恢复各机型默认站立姿态。
+  - 同时显示 `base_height_target_normal` 与 `clearance_height_target = -(H - h_step - c)`，
+    以及实时机身高度与可达站立高度。
+- 关节面板支持「单个关节 / 分组控制」切换（分组 = 同一类关节同时联动，如 4 个膝关节一起动），
+  标题栏「限位」旁的「复制姿态」按钮可复制 `default_joint_angles`、`init_state.pos[2]`、
+  `base_height_target_normal`、`clearance_height_target` 片段。
 
 #### 2) PD 与训练配置
 

@@ -40,12 +40,12 @@ test('motor basics: Kt theory, armature, voltage-limited rpm', () => {
     assert.ok(Math.abs(voltageLimitedRpm(72, 12.1) - 3788.15) < 0.1);
 });
 
-test('default package check report matches Python verdict counts', () => {
+test('default package check report verdict counts', () => {
     const pkg = defaultPackage();
     const rep = runChecks(pkg);
-    assert.deepEqual(rep.counts, { pass: 10, warn: 7, fail: 0, info: 25, skip: 2 });
-    assert.equal(rep.headline, '有警告（部分项因缺少参数被跳过）');
-    assert.ok(Math.abs(rep.coverage - 17 / 19) < 1e-9);
+    assert.deepEqual(rep.counts, { pass: 7, warn: 3, fail: 0, info: 17, skip: 0 });
+    assert.equal(rep.headline, '有警告');
+    assert.ok(Math.abs(rep.coverage - 1) < 1e-9);
     const md = formatReportMarkdown(pkg, rep);
     assert.ok(md.includes('# 关节模组参数校核报告'));
     assert.ok(md.includes('## 巡航保持扭矩'));

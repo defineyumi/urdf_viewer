@@ -5,9 +5,9 @@
  */
 import '../ui/engineering.css';
 import {
-    defaultPackage, packageFromDict, packageToDict, labelOf, opt, optInt, FIELD_DEFS
+    defaultPackage, packageFromDict, packageToDict, labelOf, opt, optInt, FIELD_DEFS, unknownFields
 } from '../motorSpec.js';
-import { parseUrdf, totalMass, findFootLinks, footRadius } from '../urdfModel.js';
+import { parseUrdf, totalMass } from '../urdfModel.js';
 import {
     computeFootContacts, computeStandHeight, solveStandPose, allLegGeometries,
     softJointLimits, reachableHeightRange
@@ -230,7 +230,6 @@ export class EngineeringPanel {
         this.bindEvents();
         this.bindCopySnippetButton();
         this.renderParamsEditor();
-        this.renderModelInfo();
         this.renderActiveTab();
     }
 
@@ -258,7 +257,6 @@ export class EngineeringPanel {
             <div class="eng-toolbar">
                 <button type="button" data-action="autofill" class="primary">从 URDF 自动填充</button>
             </div>
-            <div class="eng-model-info" id="eng-model-info"></div>
             <div class="eng-model-info" id="eng-status"></div>
             <details class="eng-params" id="eng-params-details">
                 <summary>电机 / 整机 / 整定 / 协议参数（未知留空）</summary>
@@ -430,31 +428,14 @@ export class EngineeringPanel {
                 this.opts.targetHeight = Number(h.toFixed(4));
             }
             this.saveState();
-            this.setStatus(`已加载 URDF：${this.urdfModel.name}（${this.urdfModel.links.size} links / ${this.urdfModel.joints.length} joints）`);
+            this.setStatus('');
         } else if (urdfXml) {
             this.setStatus('当前文件不是可解析的 URDF，工程计算仅支持 URDF', true);
         } else {
             this.setStatus('');
         }
         this.renderParamsEditor();
-        this.renderModelInfo();
         this.renderActiveTab();
-    }
-
-    renderModelInfo() {
-        const el = document.getElementById('eng-model-info');
-        if (!el) return;
-        if (!this.urdfModel) {
-            el.textContent = '尚未解析 URDF。请把含 .urdf 与网格文件的文件夹（或 URDF 文件）拖入窗口。';
-            return;
-        }
-        const m = this.urdfModel;
-        const feet = findFootLinks(m);
-        const rf = footRadius(m, feet);
-        const mass = totalMass(m);
-        el.innerHTML = `模型：<b>${esc(m.name)}</b> · ${m.links.size} links / ${m.joints.length} joints · ` +
-            `足端 ${esc(feet.join(', ') || '未识别')} · 足半径 ${fmt(rf, 4)} m · 总质量 ${fmt(mass, 3)} kg` +
-            (this.fileName ? ` · ${esc(this.fileName)}` : '');
     }
 
     autoFillFromUrdf({ silent = false } = {}) {
@@ -516,7 +497,6 @@ export class EngineeringPanel {
         if (this._readoutTimer) return;
         this._readoutTimer = setTimeout(() => {
             this._readoutTimer = null;
-        this._autoSolveTimer = null;
             this.invalidateResults();
             if (this.tab === 'pose') this.renderActiveTab();
         }, 80);
@@ -526,15 +506,24 @@ export class EngineeringPanel {
     renderParamsEditor() {
         const el = document.getElementById('eng-params');
         if (!el) return;
+        const visibleFields = {
+            joint: ['N', 'j_rotor', 't_ct_long_j', 't_pk_j', 't_pk_m', 'n_max', 'v_bus', 'ke_v_per_krpm', 'p_pk', 'reducer_type'],
+            wheel: ['N', 'j_rotor', 't_ct_j', 't_pk_j', 't_pk_m', 'n_max', 'v_bus', 'ke_v_per_krpm', 'reducer_type'],
+            robot: ['m_body', 'm_load', 'v_max', 'step_h', 'slope_deg', 'n_contact', 'dyn_factor'],
+            tuning: ['zeta'],
+            protocol: ['kp_bits', 'kp_range', 'kd_bits', 'kd_range', 'vel_range']
+        };
         const sections = [
             ['joint', '关节模组'],
             ['wheel', '轮模组'],
             ['robot', '整机与性能'],
-            ['tuning', '整定目标'],
+            ['tuning', '整定'],
             ['protocol', '协议量程']
         ];
         const html = sections.map(([group, title]) => {
-            const fields = (FIELD_DEFS[group] || []).filter(([name]) => name in this.pkg[group]);
+            const allowed = visibleFields[group] || [];
+            const fields = (FIELD_DEFS[group] || [])
+                .filter(([name]) => allowed.includes(name) && name in this.pkg[group]);
             const inputs = fields.map(([name, type]) => {
                 const value = this.pkg[group][name];
                 const path = `${group}.${name}`;
@@ -545,7 +534,8 @@ export class EngineeringPanel {
                         `<select data-pkg="${path}">${opts.map(o => `<option value="${o}" ${o === cur ? 'selected' : ''}>${o}</option>`).join('')}</select></label>`;
                 }
                 const valStr = value === null || value === undefined ? '' : String(value);
-                return `<label class="eng-field"><span>${esc(labelFor(name))}</span>` +
+                const fieldLabel = group === 'wheel' && name === 't_pk_j' ? '峰值扭矩(轮侧)' : labelFor(name);
+                return `<label class="eng-field"><span>${esc(fieldLabel)}</span>` +
                     `<input type="text" inputmode="decimal" data-pkg="${path}" value="${esc(valStr)}" placeholder="未知"></label>`;
             }).join('');
             return `<div class="eng-form-section">${title}</div><div class="eng-form-grid">${inputs}</div>`;
@@ -890,7 +880,18 @@ export class EngineeringPanel {
     }
 
     // ---- report tab ----
+    syncTuningFromOptions() {
+        const map = { '髋滚转': 'f_n_hip_roll', '髋俯仰': 'f_n_hip_pitch', '膝': 'f_n_knee', '轮': 'f_n_wheel' };
+        const tuning = this.pkg.tuning || {};
+        for (const [group, key] of Object.entries(map)) {
+            const v = this.opts.fNByGroup?.[group];
+            tuning[key] = Number.isFinite(v) && v > 0 ? v : null;
+        }
+        this.pkg.tuning = tuning;
+    }
+
     renderReportTab() {
+        this.syncTuningFromOptions();
         const report = this.lastReport || runChecks(this.pkg);
         if (!this.lastReport) this.lastReport = report;
         const inertia = this.computeInertia();
@@ -915,10 +916,7 @@ export class EngineeringPanel {
         const tuningRows = tuningChecks(this.pkg, tuned).map(r => [
             r['关节组'], r['检查'], r['结果'], r['说明']
         ]);
-        const unknown = Object.entries(
-            // reuse checker's unknownFields indirectly via report section? compute directly
-            this._unknownFields()
-        );
+        const unknown = Object.entries(unknownFields(this.pkg));
         const unknownHtml = unknown.length
             ? `<div class="eng-sec"><h4>待补参数（相关核验已跳过）</h4>${unknown.map(([g, names]) =>
                 `<div>${esc(g)}：${esc(names.map(labelFor).join('、'))}</div>`).join('')}</div>` : '';
@@ -944,16 +942,6 @@ export class EngineeringPanel {
             ${simpleTable(['关节组', '检查', '结果', '说明'], tuningRows)}
             <textarea class="eng-snippet" id="eng-tune-snippet" readonly rows="10">${esc(tuneSnippet)}</textarea>
         </div>`;
-    }
-
-    _unknownFields() {
-        const out = {};
-        const groups = [['关节模组', this.pkg.joint, FIELD_DEFS.joint], ['轮模组', this.pkg.wheel, FIELD_DEFS.wheel], ['整机与性能', this.pkg.robot, FIELD_DEFS.robot]];
-        for (const [name, obj, fields] of groups) {
-            const missing = fields.map(f => f[0]).filter(k => k !== 'name' && (obj[k] === null || obj[k] === undefined));
-            if (missing.length) out[name] = missing;
-        }
-        return out;
     }
 
     // ------------------------------------------------------------------ actions
@@ -1032,6 +1020,7 @@ export class EngineeringPanel {
     }
 
     buildReportMarkdown() {
+        this.syncTuningFromOptions();
         const report = this.lastReport || runChecks(this.pkg);
         const parts = [];
         parts.push('# Lite3 / 机器人工程计算报告\n');

@@ -50,27 +50,13 @@ export const PARAM_LABELS = {
     N: '减速比',
     v_bus: '母线电压',
     ke_v_per_krpm: '反电动势 Ke',
-    kt_nom: '标称 Kt',
-    r_line: '线电阻',
-    l_dq: 'd/q 电感',
-    n_rated: '额定转速(电机)',
     n_max: '最高转速(电机)',
     t_pk_m: '峰值扭矩(电机)',
-    i_pk: '峰值电流',
-    t_rt_m: '额定扭矩(电机)',
-    i_rt: '额定电流',
     p_pk: '峰值功率',
-    p_rt: '额定功率',
     j_rotor: '转子惯量',
     t_pk_j: '峰值扭矩(关节侧)',
     t_ct_long_j: '连续扭矩(长期)',
-    t_ct_10min_j: '连续扭矩(10min)',
     t_ct_j: '连续扭矩(轮侧)',
-    n_rt_j: '额定转速(关节侧)',
-    n_pk_j: '峰值转速(关节侧)',
-    encoder_res: '编码器精度',
-    mass: '单模组质量',
-    tire_mass: '轮胎质量',
     reducer_type: '减速器类型',
     m_body: '整机质量',
     m_load: '负载质量',
@@ -88,7 +74,16 @@ export const PARAM_LABELS = {
     dyn_factor: '动态系数',
     mu_limit: '附着系数上限',
     g: '重力加速度',
-    urdf_path: 'URDF 路径'
+    urdf_path: 'URDF 路径',
+    f_n_min: '扫参下限 f_n (Hz)',
+    f_n_max: '扫参上限 f_n (Hz)',
+    f_n_step: '扫参步长 (Hz)',
+    zeta: '阻尼比 ζ',
+    kp_bits: 'kp 位宽',
+    kp_range: 'kp 量程',
+    kd_bits: 'kd 位宽',
+    kd_range: 'kd 量程',
+    vel_range: '速度量程'
 };
 
 export function labelOf(attr) {
@@ -100,21 +95,16 @@ export function labelOf(attr) {
 // ---------------------------------------------------------------------------
 
 const JOINT_FIELDS = [
-    ['name', 'text'], ['N', 'num'], ['v_bus', 'num'], ['ke_v_per_krpm', 'num'],
-    ['kt_nom', 'num'], ['r_line', 'num'], ['l_dq', 'num'], ['n_rated', 'num'],
-    ['n_max', 'num'], ['t_pk_m', 'num'], ['i_pk', 'num'], ['t_rt_m', 'num'],
-    ['i_rt', 'num'], ['p_pk', 'num'], ['p_rt', 'num'], ['j_rotor', 'num'],
-    ['t_pk_j', 'num'], ['t_ct_long_j', 'num'], ['t_ct_10min_j', 'num'],
-    ['n_rt_j', 'num'], ['n_pk_j', 'num'], ['encoder_res', 'num'], ['mass', 'num'],
-    ['reducer_type', 'text']
+    ['name', 'text'], ['N', 'num'], ['j_rotor', 'num'],
+    ['t_ct_long_j', 'num'], ['t_pk_j', 'num'], ['t_pk_m', 'num'],
+    ['n_max', 'num'], ['v_bus', 'num'], ['ke_v_per_krpm', 'num'],
+    ['p_pk', 'num'], ['reducer_type', 'text']
 ];
 
 const WHEEL_FIELDS = [
-    ['name', 'text'], ['N', 'num'], ['v_bus', 'num'], ['ke_v_per_krpm', 'num'],
-    ['kt_nom', 'num'], ['r_line', 'num'], ['l_dq', 'num'], ['n_rated', 'num'],
-    ['n_max', 'num'], ['t_pk_m', 'num'], ['i_pk', 'num'], ['t_rt_m', 'num'],
-    ['i_rt', 'num'], ['p_pk', 'num'], ['p_rt', 'num'], ['j_rotor', 'num'],
-    ['t_pk_j', 'num'], ['t_ct_j', 'num'], ['mass', 'num'], ['tire_mass', 'num'],
+    ['name', 'text'], ['N', 'num'], ['j_rotor', 'num'],
+    ['t_ct_j', 'num'], ['t_pk_j', 'num'], ['t_pk_m', 'num'],
+    ['n_max', 'num'], ['v_bus', 'num'], ['ke_v_per_krpm', 'num'],
     ['reducer_type', 'text']
 ];
 
@@ -127,9 +117,6 @@ const ROBOT_FIELDS = [
 ];
 
 const LEGACY_ALIASES = {
-    t_rt_s1_m: 't_rt_m',
-    i_rt_s1: 'i_rt',
-    p_rt_s1: 'p_rt',
     t_ct_s1_j: 't_ct_j'
 };
 
@@ -156,21 +143,19 @@ function specFromDict(fields, defaults, data, aliases = null) {
 export function defaultJointSpec() {
     return {
         name: 'JRM-C10483.5-20',
-        N: 20.4, v_bus: 72.0, ke_v_per_krpm: 12.1, kt_nom: 0.2, r_line: 0.161,
-        l_dq: null, n_rated: 3200.0, n_max: 3800.0, t_pk_m: 17.7, i_pk: 112.0,
-        t_rt_m: 3.1, i_rt: 17.5, p_pk: 2840.0, p_rt: 1030.0, j_rotor: 1.78e-4,
-        t_pk_j: 300.0, t_ct_long_j: 40.0, t_ct_10min_j: 55.0, n_rt_j: 150.0,
-        n_pk_j: 190.0, encoder_res: 0.011, mass: 1.96, reducer_type: DEFAULT_REDUCER_TYPE
+        N: 20.4, j_rotor: 1.78e-4,
+        t_ct_long_j: 40.0, t_pk_j: 300.0, t_pk_m: 17.7,
+        n_max: 3800.0, v_bus: 72.0, ke_v_per_krpm: 12.1,
+        p_pk: 2840.0, reducer_type: DEFAULT_REDUCER_TYPE
     };
 }
 
 export function defaultWheelSpec() {
     return {
         name: 'JRM-C9579.6-008',
-        N: 8.0, v_bus: 72.0, ke_v_per_krpm: 10.28, kt_nom: 0.1701, r_line: 0.1664,
-        l_dq: 336.7e-6, n_rated: 3300.0, n_max: 3300.0, t_pk_m: 8.02, i_pk: 84.0,
-        t_rt_m: 2.27, i_rt: 15.3, p_pk: 1980.0, p_rt: 780.0, j_rotor: 1.25e-4,
-        t_pk_j: 60.0, t_ct_j: 18.0, mass: 1.6, tire_mass: 1.5,
+        N: 8.0, j_rotor: 1.25e-4,
+        t_ct_j: 18.0, t_pk_j: 60.0, t_pk_m: 8.02,
+        n_max: 3300.0, v_bus: 72.0, ke_v_per_krpm: 10.28,
         reducer_type: DEFAULT_REDUCER_TYPE
     };
 }
@@ -197,9 +182,7 @@ export function defaultCanMitSpec() {
     return {
         kp_bits: 12, kp_range: 500.0,
         kd_bits: 9, kd_range: 50.0,
-        pos_bits: 16, pos_range: 25.0,
-        vel_bits: 12, vel_range: 36.0,
-        tau_bits: 12, tau_range: 360.0
+        vel_range: 36.0
     };
 }
 
@@ -210,8 +193,7 @@ const TUNING_FIELDS = [
 
 const PROTOCOL_FIELDS = [
     ['kp_bits', 'int'], ['kp_range', 'num'], ['kd_bits', 'int'], ['kd_range', 'num'],
-    ['pos_bits', 'int'], ['pos_range', 'num'], ['vel_bits', 'int'], ['vel_range', 'num'],
-    ['tau_bits', 'int'], ['tau_range', 'num']
+    ['vel_range', 'num']
 ];
 
 export const FIELD_DEFS = {
@@ -335,7 +317,8 @@ export function unknownFields(pkg) {
     const out = {};
     const groups = [['关节模组', pkg.joint, JOINT_FIELDS], ['轮模组', pkg.wheel, WHEEL_FIELDS], ['整机与性能', pkg.robot, ROBOT_FIELDS]];
     for (const [groupName, obj, fields] of groups) {
-        const missing = fields.map(f => f[0]).filter(name => name !== 'name' && (obj[name] === null || obj[name] === undefined));
+        const missing = fields.map(f => f[0])
+            .filter(name => name !== 'name' && name !== 'urdf_path' && (obj[name] === null || obj[name] === undefined));
         if (missing.length) out[groupName] = missing;
     }
     return out;

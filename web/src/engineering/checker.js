@@ -116,43 +116,6 @@ function checkCompleteness(rep, pkg) {
 
 function checkJointConsistency(rep, j) {
     const sec = '参数自洽性（关节）';
-    const keIn = pos(j.ke_v_per_krpm);
-    let ktTh = null;
-    if (keIn === null) {
-        rep.addSkip(sec, 'Ke / Kt 理论值', ['反电动势 Ke']);
-    } else {
-        rep.addValue(sec, 'Ke (SI)', keSi(keIn), 'V·s/rad');
-        ktTh = ktTheory(keIn);
-        rep.addValue(sec, 'Kt (理论) = 1.5·Ke', ktTh, 'N·m/A');
-    }
-    if (ktTh === null) {
-        rep.addSkip(sec, '厂家标称 Kt 一致性', ['反电动势 Ke', '标称 Kt']);
-    } else if (j.kt_nom === null) {
-        rep.addSkip(sec, '厂家标称 Kt 一致性', ['标称 Kt']);
-    } else {
-        const devNom = (j.kt_nom / ktTh - 1.0) * 100.0;
-        rep.addValue(sec, '厂家标称 Kt', j.kt_nom, 'N·m/A', Math.abs(devNom) > 10 ? WARN : PASS,
-            `相对理论值 ${devNom >= 0 ? '+' : ''}${devNom.toFixed(1)}%`);
-    }
-    if (ktTh === null) {
-        rep.addSkip(sec, 'Kt (额定点)', ['反电动势 Ke']);
-    } else if (pos(j.i_rt) === null || j.t_rt_m === null) {
-        rep.addSkip(sec, 'Kt (额定点)', ['额定电流', '额定扭矩(电机)']);
-    } else {
-        const ktRt = j.t_rt_m / j.i_rt;
-        rep.addValue(sec, 'Kt (额定点)', ktRt, 'N·m/A', PASS,
-            `相对理论值 ${((ktRt / ktTh - 1) * 100).toFixed(1)}%`);
-    }
-    if (ktTh === null) {
-        rep.addSkip(sec, 'Kt (峰值点)', ['反电动势 Ke']);
-    } else if (pos(j.i_pk) === null || j.t_pk_m === null) {
-        rep.addSkip(sec, 'Kt (峰值点)', ['峰值电流', '峰值扭矩(电机)']);
-    } else {
-        const ktPk = j.t_pk_m / j.i_pk;
-        const dev = (ktPk / ktTh - 1.0) * 100.0;
-        rep.addValue(sec, 'Kt (峰值点)', ktPk, 'N·m/A', dev < -5 ? WARN : PASS,
-            `相对理论值 ${dev >= 0 ? '+' : ''}${dev.toFixed(1)}%（磁饱和）`);
-    }
     if (j.t_pk_j === null) {
         rep.addSkip(sec, '峰值 隐含传动效率 η', ['峰值扭矩(关节侧)']);
     } else if (j.t_pk_m === null || pos(j.N) === null) {
@@ -166,37 +129,6 @@ function checkJointConsistency(rep, j) {
             `${j.t_pk_j.toFixed(0)} / (${j.t_pk_m.toFixed(2)}×${j.N.toFixed(1)})；` +
             `${kind}合理区间 ${(lo * 100).toFixed(0)}–${(hi * 100).toFixed(0)}%` +
             (implied >= lo && implied <= hi ? '' : '，超出区间需向厂家问清口径'));
-    }
-    if (j.t_ct_long_j === null) {
-        rep.addSkip(sec, '连续 关节侧/(电机侧×N)', ['连续扭矩(长期)']);
-    } else if (j.t_rt_m === null || pos(j.N) === null) {
-        rep.addSkip(sec, '连续 关节侧/(电机侧×N)', ['额定扭矩(电机)', '减速比']);
-    } else {
-        const ratio = j.t_ct_long_j / (j.t_rt_m * j.N);
-        rep.addValue(sec, '连续 关节侧/(电机侧×N)', ratio, '-', INFO,
-            '仅供参考：两侧额定点工况不同（电机侧在额定转速标定，关节侧为长期保持/低速热限），比值偏低属正常，不按效率判');
-    }
-    if (j.p_rt === null) {
-        rep.addSkip(sec, '额定点 P=T·ω', ['额定功率']);
-    } else if (j.t_rt_m === null || j.n_rated === null) {
-        rep.addSkip(sec, '额定点 P=T·ω', ['额定扭矩(电机)', '额定转速(电机)']);
-    } else {
-        const pCalc = j.t_rt_m * j.n_rated * RPM2RAD;
-        const err = (pCalc / j.p_rt - 1.0) * 100.0;
-        rep.addValue(sec, '额定点 P=T·ω', pCalc, 'W', Math.abs(err) > 5 ? WARN : PASS,
-            `对厂家 ${j.p_rt.toFixed(0)}W 偏差 ${err >= 0 ? '+' : ''}${err.toFixed(1)}%`);
-    }
-    if (j.p_pk === null || j.t_pk_m === null) {
-        rep.addSkip(sec, 'T-n 拐点转速', ['峰值功率', '峰值扭矩(电机)']);
-    } else {
-        const nCorner = j.p_pk / (j.t_pk_m * RPM2RAD);
-        rep.addValue(sec, 'T-n 拐点转速', nCorner, 'rpm',
-            INFO, `恒转矩区到此为止，之后进入恒功率 ${j.p_pk.toFixed(0)}W`);
-    }
-    if (j.p_rt === null || j.v_bus === null || pos(j.i_rt) === null) {
-        rep.addSkip(sec, '额定点效率', ['额定功率', '母线电压', '额定电流']);
-    } else {
-        rep.addValue(sec, '额定点效率', j.p_rt / (j.v_bus * j.i_rt) * 100.0, '%');
     }
 }
 
@@ -230,42 +162,6 @@ function checkJointSpeed(rep, j) {
 
 function checkWheelConsistency(rep, w) {
     const sec = '参数自洽性（轮）';
-    const keIn = pos(w.ke_v_per_krpm);
-    let ktTh = null;
-    if (keIn === null) {
-        rep.addSkip(sec, 'Kt (理论) = 1.5·Ke', ['反电动势 Ke']);
-    } else {
-        ktTh = ktTheory(keIn);
-        rep.addValue(sec, 'Kt (理论) = 1.5·Ke', ktTh, 'N·m/A');
-    }
-    if (ktTh === null) {
-        rep.addSkip(sec, '厂家标称 Kt', ['反电动势 Ke']);
-    } else if (w.kt_nom === null) {
-        rep.addSkip(sec, '厂家标称 Kt', ['标称 Kt']);
-    } else {
-        const devNom = (w.kt_nom / ktTh - 1.0) * 100.0;
-        rep.addValue(sec, '厂家标称 Kt', w.kt_nom, 'N·m/A', Math.abs(devNom) > 10 ? WARN : PASS,
-            `相对理论值 ${devNom >= 0 ? '+' : ''}${devNom.toFixed(1)}%`);
-    }
-    if (ktTh === null) {
-        rep.addSkip(sec, 'Kt (额定点)', ['反电动势 Ke']);
-    } else if (pos(w.i_rt) === null || w.t_rt_m === null) {
-        rep.addSkip(sec, 'Kt (额定点)', ['额定电流', '额定扭矩(电机)']);
-    } else {
-        const ktRt = w.t_rt_m / w.i_rt;
-        rep.addValue(sec, 'Kt (额定点)', ktRt, 'N·m/A', PASS,
-            `相对理论值 ${((ktRt / ktTh - 1) * 100).toFixed(1)}%`);
-    }
-    if (ktTh === null) {
-        rep.addSkip(sec, 'Kt (峰值点)', ['反电动势 Ke']);
-    } else if (pos(w.i_pk) === null || w.t_pk_m === null) {
-        rep.addSkip(sec, 'Kt (峰值点)', ['峰值电流', '峰值扭矩(电机)']);
-    } else {
-        const ktPk = w.t_pk_m / w.i_pk;
-        const dev = (ktPk / ktTh - 1.0) * 100.0;
-        rep.addValue(sec, 'Kt (峰值点)', ktPk, 'N·m/A', dev < -20 ? WARN : PASS,
-            `相对理论值 ${dev >= 0 ? '+' : ''}${dev.toFixed(1)}%（磁饱和）`);
-    }
     if (w.t_pk_j === null || w.t_pk_m === null || pos(w.N) === null) {
         rep.addSkip(sec, '峰值 隐含传动效率 η', ['峰值扭矩(轮侧)', '峰值扭矩(电机)', '减速比']);
     } else {
@@ -297,13 +193,6 @@ function checkInertia(rep, j, w, r) {
     }
     if (ja === null || wa === null) rep.addSkip(sec, '关节/轮 折算惯量比', ['转子惯量', '减速比']);
     else rep.addValue(sec, '关节/轮 折算惯量比', safeDiv(ja, wa), '-');
-    if (pos(w.tire_mass) === null || pos(r.r_wheel) === null) {
-        rep.addSkip(sec, '轮本体惯量 ½mr²', ['轮胎质量', '轮半径']);
-    } else {
-        rep.addValue(sec, `轮本体惯量 ½mr² (m=${w.tire_mass.toFixed(1)}kg)`,
-            0.5 * w.tire_mass * r.r_wheel ** 2, 'kg·m²', INFO,
-            '轮子自身惯量由 URDF 的轮 link 给出，不计入 armature');
-    }
 }
 
 function solveHForArm(targetArm, r, lo, hi) {
@@ -348,12 +237,6 @@ function checkCruise(rep, j, r) {
         const ratio = safeDiv(tau, avail);
         rep.addValue(sec, '单腿保持扭矩 (Mg/4)·arm', tau, 'N·m', ratioVerdict(ratio),
             `占连续规格 ${(ratio * 100).toFixed(0)}%`, safeDiv(avail, tau));
-        if (pos(j.t_ct_10min_j) === null) {
-            rep.addSkip(sec, '对 10min 连续规格占比', ['连续扭矩(10min)']);
-        } else {
-            const ratio10 = safeDiv(tau, j.t_ct_10min_j);
-            rep.addValue(sec, '对 10min 连续规格占比', ratio10 * 100, '%', ratio10 <= 1 ? PASS : WARN);
-        }
         const [lo, hi] = effectiveReach(r);
         if (arm > 0) {
             const needArm = avail * 4.0 / (M * r.g);
@@ -523,8 +406,6 @@ export function formatReportMarkdown(pkg, report) {
     const lines = [];
     lines.push('# 关节模组参数校核报告\n');
     lines.push(`- 机型：${pkg.robot.name}`);
-    lines.push(`- 关节模组：${pkg.joint.name}`);
-    lines.push(`- 轮模组：${pkg.wheel.name}`);
     lines.push(`- 整机质量：${fmt(pkg.robot.m_body, '.1f')} kg（负载 ${fmt(pkg.robot.m_load, '.1f')} kg）`);
     lines.push(`- 性能要求：台阶 ${fmt(pkg.robot.step_h)} m / 斜坡 ${fmt(pkg.robot.slope_deg, '.0f')}° / ` +
         `车速 ${fmt(pkg.robot.v_max, '.2f')} m/s / 巡航站高 ${fmt(pkg.robot.cruise_h, '.3f')} m\n`);

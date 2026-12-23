@@ -43,6 +43,7 @@ export default defineConfig({
     }
   ],
   server: {
+    host: '127.0.0.1',
     port: 3000,
     open: process.env.VITE_OPEN === '1',
     hmr: {
@@ -59,6 +60,10 @@ export default defineConfig({
       'localhost',
       '127.0.0.1'
     ]
+  },
+  preview: {
+    host: '127.0.0.1',
+    port: 4173
   },
   build: {
     outDir: 'dist',

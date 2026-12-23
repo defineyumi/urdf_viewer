@@ -2,9 +2,10 @@
 
 #floating-engineering-panel {
     top: 80px;
-    left: 400px;
-    width: 440px;
-    height: calc(100vh - 110px);
+    left: auto;
+    right: 20px;
+    width: min(480px, calc(100vw - 40px));
+    height: calc(100vh - 100px);
     min-height: 260px;
     transition: all 0.4s var(--spring);
 }
@@ -12,6 +13,7 @@
 #floating-engineering-panel.maximized {
     top: 80px !important;
     left: 20px !important;
+    right: auto !important;
     width: calc(100vw - 40px) !important;
     height: calc(100vh - 100px) !important;
 }

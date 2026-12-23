@@ -21,6 +21,7 @@ import { AnimationWorkspace } from './animation/ui/AnimationWorkspace.js';
 import { MobileLayout } from './ui/MobileLayout.js';
 import { ViewGizmo } from './ui/ViewGizmo.js';
 import { EngineeringPanel } from './engineering/ui/EngineeringPanel.js';
+import { ExclusivePanels } from './ui/ExclusivePanels.js';
 import { readFileContent } from './utils/FileUtils.js';
 import './ui/mobile-layout.css';
 import './ui/view-gizmo.css';
@@ -292,6 +293,9 @@ class App {
 
             // Setup model tree panel
             this.setupModelTreePanel();
+
+            // Right-hand panels (engineering / structure / editor) are mutually exclusive
+            this.exclusivePanels = new ExclusivePanels();
 
             // Update editor button visibility
             this.updateEditorButtonVisibility();
@@ -595,12 +599,14 @@ class App {
         }
 
         // Auto-open editor and load file (skip on reload)
-        // Only robot model files (non-mesh files) are loaded into editor
+        // Only robot model files (non-mesh files) are loaded into editor.
+        // Keep the engineering panel open if the user is already working in it.
         if (!this._isReloading && !isMesh) {
             const editorPanel = document.getElementById('code-editor-panel');
+            const engOpen = this.exclusivePanels?.isEngVisible?.() === true;
             if (editorPanel && this.codeEditorManager) {
                 // Keep the mobile viewer on its current drawer after loading.
-                if (!this.mobileLayout?.media.matches) editorPanel.classList.add('visible');
+                if (!this.mobileLayout?.media.matches && !engOpen) editorPanel.classList.add('visible');
                 const openEditorBtn = document.getElementById('open-editor-btn');
                 if (openEditorBtn && editorPanel.classList.contains('visible')) {
                     openEditorBtn.classList.add('active');

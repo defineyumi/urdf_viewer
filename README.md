@@ -31,7 +31,7 @@ cd web
 - 顶部工具栏「工程计算」面板（新增，全部在浏览器内计算）：
   1. **姿态与高度**：实时机身高度与可达站立高度；输入目标机身高度 H（可逐足设置台阶地面高度）
      自动反算 `HipY/Knee` 关节角并应用到 3D，输出 `base_height_target_normal` /
-     `clearance_height_target`；关节面板支持单个 / 分组控制，并可在「复制姿态」按钮复制
+     `clearance_height_target`；关节面板支持单个 / 分组控制，并可在「复制」按钮复制
      `default_joint_angles` 等默认姿态片段
   2. **PD 与训练配置**：按 `J_total = J_rotor·N² + J_load(URDF 当前姿态)` 整定 `Kp/Kd`；
      `action_scale`（手动 / 按关节行程 / 按力矩饱和三种推导）、域随机化范围、软限位、

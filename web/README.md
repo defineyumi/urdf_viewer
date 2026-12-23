@@ -47,7 +47,7 @@ cd /home/cjl/urdf_viewer/web
   - 同时显示 `base_height_target_normal` 与 `clearance_height_target = -(H - h_step - c)`，
     以及实时机身高度与可达站立高度。
 - 关节面板支持「单个关节 / 分组控制」切换（分组 = 同一类关节同时联动，如 4 个膝关节一起动），
-  标题栏「限位」旁的「复制姿态」按钮可复制 `default_joint_angles`、`init_state.pos[2]`、
+  标题栏「限位」旁的「复制」按钮可复制 `default_joint_angles`、`init_state.pos[2]`、
   `base_height_target_normal`、`clearance_height_target` 片段。
 
 #### 2) PD 与训练配置

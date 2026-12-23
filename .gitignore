@@ -1,0 +1,12 @@
+# Local robot model assets (large meshes; kept on disk for local dev only)
+/robots/
+
+# Python caches / legacy
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

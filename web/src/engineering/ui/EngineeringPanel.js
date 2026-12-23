@@ -830,14 +830,15 @@ export class EngineeringPanel {
         const reasonsEarly = this._groupJReasons || {};
         const pdRows = rlGroups.map(g => {
             const r = resolved[g];
-            const needJ = reasonsEarly[g] && r.source === 'fn';
+            const needJ = Boolean(reasonsEarly[g]) && (r.source === 'fn'
+                || (r.source && r.f_n === null && r.kp !== null));
             const cell = (field, step, val, digits) => `<td><input type="number" step="${step}" data-pd="${g}.${field}" ` +
                 `value="${val !== null && val !== undefined ? fmt(val, digits) : ''}" placeholder="${needJ ? '需J_total' : '—'}"></td>`;
             return `<tr><td>${g}</td>` +
                 cell('f_n', 0.5, r.f_n, 3) +
                 cell('kp', 0.5, r.kp, 2) +
                 cell('kd', 0.05, r.kd, 3) +
-                `<td>${r.kp !== null && r.kd !== null ? fmt(r.zeta, 3) : '—'}</td>` +
+                `<td>${r.kp !== null && r.kd !== null && r.zeta !== null ? fmt(r.zeta, 3) : '—'}</td>` +
                 `<td>${r.jTotal !== null ? fmt(r.jTotal, 5) : '—'}</td></tr>`;
         }).join('');
         const pdTable = `<div class="eng-table-wrap"><table class="eng-table eng-pd-table">` +
@@ -846,16 +847,22 @@ export class EngineeringPanel {
         const cfg = this.computeRl();
         const rows = cfg ? rlSummaryRows(cfg).map(r => [r['关节组'], r['kp'], r['kd'], r['kd/kp'], r['f_n (Hz)'], r['J_total (kg·m²)'], r['action_scale'], r['饱和误差 (rad)'], r['每 action 力矩'], r['部署 kp/kd 整型']]) : [];
         const reasons = this._groupJReasons || {};
-        const missingJ = rlGroups
-            .filter(g => reasons[g] && resolved[g].source === 'fn')
-            .map(g => `${g}：由 f_n 算 kp/kd 需要 J_total，${reasons[g]}`);
-        const missingGroups = rlGroups.filter(g => reasons[g] && resolved[g].source === 'fn');
+        const missingGroups = rlGroups.filter(g => reasons[g] && resolved[g].source);
+        const fnGroups = missingGroups.filter(g => resolved[g].source === 'fn');
+        const pdGroups = missingGroups.filter(g => resolved[g].source === 'kp' || resolved[g].source === 'kd');
+        const missingJ = missingGroups.map(g => {
+            const src = resolved[g].source;
+            const what = src === 'fn' ? '由 f_n 算 kp/kd' : '由 kp/kd 算 f_n / ζ';
+            const tail = src === 'fn' ? '' : '（kp/kd 仍会写入训练片段）';
+            return `${g}：${what} 需要 J_total，${reasons[g]}${tail}`;
+        });
         const cfgWarnings = (cfg?.warnings || []).filter(w => {
             if (missingGroups.some(g => w.startsWith(`${g}：`))) return false;
             return true;
         });
+        const extraHint = fnGroups.length ? '；也可直接在 kp/kd 列填已有值' : '';
         const inlineJHint = missingJ.length
-            ? `<div class="eng-warn">${missingJ.map(w => esc(w)).join('<br>')}；也可直接在 kp/kd 列填已有值</div>` : '';
+            ? `<div class="eng-warn">${missingJ.map(w => esc(w)).join('<br>')}${extraHint}</div>` : '';
         const warnHtml = cfgWarnings.length
             ? `<div class="eng-warn">${cfgWarnings.map(w => esc(w)).join('<br>')}</div>` : '';
         const poseErr = cfg?.pose?.poseErrors?.length

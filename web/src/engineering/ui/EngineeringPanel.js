@@ -10,7 +10,7 @@ import {
 import { parseUrdf, totalMass, hasWheel as modelHasWheel } from '../urdfModel.js';
 import {
     computeFootContacts, computeStandHeight, solveStandPose, allLegGeometries,
-    softJointLimits, reachableHeightRange
+    softJointLimits, reachableHeightRange, urdfGroupLimits
 } from '../kinematics.js';
 import { perGroupLoadInertia } from '../inertia.js';
 import { runChecks, formatReportMarkdown } from '../checker.js';
@@ -159,6 +159,7 @@ export class EngineeringPanel {
         this.root = null;
         this.model = null;         // UnifiedRobotModel from Robot Viewer
         this.urdfModel = null;     // parseUrdf result
+        this.urdfLimits = null;    // per-group effort/velocity from URDF <limit>
         this.hasWheel = null;      // null = unknown (no URDF yet), true/false from URDF
         this.urdfXml = '';
         this.fileName = '';
@@ -411,6 +412,7 @@ export class EngineeringPanel {
     computeGroupJTotals() {
         const out = {};
         const reasons = {};
+        const armMissing = {};
         const inertia = this.computeInertia();
         const perGroup = inertia.perGroup || {};
         for (const g of GROUPS) {
@@ -425,16 +427,23 @@ export class EngineeringPanel {
             } else if (jLoad === undefined || jLoad === null) {
                 miss.push('URDF 中未识别到该关节组（关节名需含 hip/knee 等关键词）');
             }
-            if (jr === null) miss.push('参数区「转子惯量」');
-            if (N === null) miss.push('参数区「减速比」');
             if (miss.length) {
                 reasons[g] = miss.join(' + ');
                 continue;
             }
-            const arm = jr * N * N;
-            out[g] = { jTotal: arm + jLoad, arm, jLoad };
+            // Motor refelected inertia is optional: when 减速比/转子惯量 are
+            // empty, J_total falls back to the URDF link inertia (armature = 0),
+            // which matches the Lite3 training config (armature = 0).
+            const missingArm = [];
+            if (jr === null) missingArm.push('转子惯量');
+            if (N === null) missingArm.push('减速比');
+            const hasArm = missingArm.length === 0;
+            const arm = hasArm ? jr * N * N : 0;
+            if (!hasArm) armMissing[g] = missingArm;
+            out[g] = { jTotal: arm + jLoad, arm, jLoad, hasArm };
         }
         this._groupJReasons = reasons;
+        this._groupArmMissing = armMissing;
         return out;
     }
 
@@ -521,11 +530,13 @@ export class EngineeringPanel {
         this.fileName = fileName || '';
         this.urdfXml = urdfXml || '';
         this.urdfModel = null;
+        this.urdfLimits = null;
         this.hasWheel = null;
         if (this.urdfXml) {
             try {
                 this.urdfModel = parseUrdf(this.urdfXml);
                 this.hasWheel = modelHasWheel(this.urdfModel);
+                this.urdfLimits = urdfGroupLimits(this.urdfModel);
             } catch (err) {
                 console.warn('[engineering] URDF parse failed', err);
                 this.setStatus('URDF 解析失败：' + err.message, true);
@@ -584,9 +595,17 @@ export class EngineeringPanel {
         if (h > 0.01) robot.cruise_h = Number(h.toFixed(4));
         if (!robot.name || robot.name.startsWith('四轮足')) robot.name = this.urdfModel.name;
         if (this.fileName) robot.urdf_path = this.fileName;
+
+        // Joint-side torque / speed limits live in the URDF <limit effort velocity>.
+        const lims = this.urdfLimits || urdfGroupLimits(this.urdfModel);
+        this.urdfLimits = lims;
+        const legEfforts = ['髋滚转', '髋俯仰', '膝'].map(g => lims[g]?.effort).filter(v => positiveNum(v) !== null);
+        if (legEfforts.length) this.pkg.joint.t_pk_j = Math.max(...legEfforts);
+        if (lims['轮']?.effort) this.pkg.wheel.t_pk_j = lims['轮'].effort;
+
         this.saveState();
         this.renderParamsEditor();
-        if (!silent) this.setStatus('已从 URDF 自动填充整机质量与几何参数');
+        if (!silent) this.setStatus('已从 URDF 自动填充整机质量、几何与关节限位参数');
     }
 
     getCurrentPose() {
@@ -849,7 +868,6 @@ export class EngineeringPanel {
         const reasons = this._groupJReasons || {};
         const missingGroups = rlGroups.filter(g => reasons[g] && resolved[g].source);
         const fnGroups = missingGroups.filter(g => resolved[g].source === 'fn');
-        const pdGroups = missingGroups.filter(g => resolved[g].source === 'kp' || resolved[g].source === 'kd');
         const missingJ = missingGroups.map(g => {
             const src = resolved[g].source;
             const what = src === 'fn' ? '由 f_n 算 kp/kd' : '由 kp/kd 算 f_n / ζ';
@@ -860,6 +878,13 @@ export class EngineeringPanel {
             if (missingGroups.some(g => w.startsWith(`${g}：`))) return false;
             return true;
         });
+        const armMissing = this._groupArmMissing || {};
+        const armNoteGroups = rlGroups.filter(g => armMissing[g] && jTotals[g]);
+        let armNote = '';
+        if (armNoteGroups.length) {
+            const fields = Array.from(new Set(armNoteGroups.flatMap(g => armMissing[g])));
+            armNote = `<div class="eng-subtle">未填 ${esc(fields.join('、'))}，J_total 仅按 URDF 连杆惯量 J_load 计算（armature=0）</div>`;
+        }
         const extraHint = fnGroups.length ? '；也可直接在 kp/kd 列填已有值' : '';
         const inlineJHint = missingJ.length
             ? `<div class="eng-warn">${missingJ.map(w => esc(w)).join('<br>')}${extraHint}</div>` : '';
@@ -873,6 +898,7 @@ export class EngineeringPanel {
             <h4>计算输入（PD / 目标带宽，二选一填写）</h4>
             ${pdTable}
             ${inlineJHint}
+            ${armNote}
             <div class="eng-row">
                 <label>手动值（${this.showWheelModule() ? '髋俯仰/膝/轮' : '髋俯仰/膝'}） <input type="number" step="0.01" data-opt="manualDefault" value="${this.opts.manualDefault ?? ''}"></label>
                 <label>手动值（髋滚转） <input type="number" step="0.01" data-opt="hipRollManual" value="${this.opts.hipRollManual ?? ''}"></label>
@@ -914,7 +940,7 @@ export class EngineeringPanel {
         for (const g of GROUPS) {
             const r = this.resolveGroupPd(g, jTotals);
             if (positiveNum(r.kp) !== null && positiveNum(r.kd) !== null) {
-                pdOverride[g] = { kp: r.kp, kd: r.kd, f_n: r.f_n };
+                pdOverride[g] = { kp: r.kp, kd: r.kd, f_n: r.f_n, zeta: r.zeta, j_total: r.jTotal };
             } else if (positiveNum(r.f_n) !== null) {
                 selectBandwidth[g] = r.f_n;
             }
@@ -931,6 +957,7 @@ export class EngineeringPanel {
                 legGroundHeights: this.cleanLegGround(),
                 selectBandwidth,
                 pdOverride,
+                groupLimits: this.urdfLimits,
                 actionScale: {
                     mode: 'manual',
                     manualDefault: numOrNull(this.opts.manualDefault) ?? 0.25,

@@ -8,7 +8,7 @@ globalThis.DOMParser = DOMParser;
 import { parseUrdf, totalMass, findFootLinks, footRadius, legGroups } from '../../src/engineering/urdfModel.js';
 import {
     computeFootContacts, computeStandHeight, solveStandPose, solveLegIK,
-    softJointLimits, measureLegGeometry
+    softJointLimits, measureLegGeometry, urdfGroupLimits
 } from '../../src/engineering/kinematics.js';
 
 const LITE3 = new URL('../fixtures/engineering/Lite3.urdf', import.meta.url).pathname;
@@ -101,6 +101,21 @@ test('soft joint limits follow m ± 0.5*r*soft (knee 0.637..2.679, hipY -2.521..
     const hip = soft.FL_HipY_joint;
     assert.ok(Math.abs(hip.lower - (-2.5206)) < 1e-3);
     assert.ok(Math.abs(hip.upper - 0.1646) < 1e-3);
+});
+
+test('urdfGroupLimits reads joint-side effort and velocity per group', () => {
+    const lims = urdfGroupLimits(model);
+    assert.ok(Math.abs(lims['髋滚转'].effort - 24) < 1e-9);
+    assert.ok(Math.abs(lims['髋俯仰'].effort - 24) < 1e-9);
+    assert.ok(Math.abs(lims['膝'].effort - 36) < 1e-9);
+    assert.ok(Math.abs(lims['髋俯仰'].velocity - 26.2) < 1e-9);
+    assert.ok(Math.abs(lims['膝'].velocity - 17.3) < 1e-9);
+    assert.equal(lims['轮'], undefined);
+    const m20 = parseUrdf(readFileSync(new URL('../fixtures/engineering/M20.urdf', import.meta.url), 'utf8'));
+    const lims20 = urdfGroupLimits(m20);
+    assert.ok(Math.abs(lims20['髋俯仰'].effort - 76.4) < 1e-9);
+    assert.ok(Math.abs(lims20['轮'].effort - 21.6) < 1e-9);
+    assert.ok(Math.abs(lims20['轮'].velocity - 79.3) < 1e-9);
 });
 
 test('out-of-limit IK is flagged but still returns the best-effort pose', () => {

@@ -432,3 +432,28 @@ export function softJointLimits(model, softFactor = 0.9) {
     }
     return out;
 }
+
+/**
+ * Joint-side limits declared in the URDF (<limit effort=.. velocity=..>),
+ * grouped the same way as inertia.js (髋滚转 / 髋俯仰 / 膝 / 轮).
+ * effort  -> peak torque available at that joint group [N·m]
+ * velocity -> max joint angular/linear velocity [rad/s or m/s]
+ * Within a group the most conservative value is kept (min).
+ */
+export function urdfGroupLimits(model) {
+    const out = {};
+    if (!model) return out;
+    for (const j of model.joints) {
+        if (!j.limits) continue;
+        if (!['revolute', 'continuous', 'prismatic'].includes(j.type)) continue;
+        const g = groupOf(j.name);
+        if (!g) continue;
+        const effort = Number.isFinite(j.limits.effort) && j.limits.effort > 0 ? j.limits.effort : null;
+        const velocity = Number.isFinite(j.limits.velocity) && j.limits.velocity > 0 ? j.limits.velocity : null;
+        if (!out[g]) out[g] = { effort: null, velocity: null, joints: 0 };
+        if (effort !== null) out[g].effort = out[g].effort === null ? effort : Math.min(out[g].effort, effort);
+        if (velocity !== null) out[g].velocity = out[g].velocity === null ? velocity : Math.min(out[g].velocity, velocity);
+        out[g].joints++;
+    }
+    return out;
+}

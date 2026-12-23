@@ -215,6 +215,33 @@ test('buildRlConfig accepts direct kp/kd even without URDF J_load or motor param
     assert.ok(cfg2.warnings.some(w => w.includes('J_total') || w.includes('缺')));
 });
 
+test('buildRlConfig uses URDF group limits for peak torque and velocity limit', () => {
+    const pkg = lite3Package();
+    const groupLimits = {
+        '髋俯仰': { effort: 24, velocity: 26.2 },
+        '膝': { effort: 36, velocity: 17.3 }
+    };
+    const cfg = buildRlConfig({
+        package: pkg,
+        model,
+        perGroup,
+        targetHeight: 0.35,
+        selectBandwidth: { '髋俯仰': 8, '膝': 14 },
+        groupLimits
+    });
+    const knee = cfg.groups.find(g => g.name === '膝');
+    const pitch = cfg.groups.find(g => g.name === '髋俯仰');
+    assert.equal(knee.torquePeak, 36);
+    assert.equal(pitch.torquePeak, 24);
+    // knee: min(URDF 17.3, motor-derived 19.44) = 17.3
+    assert.ok(Math.abs(knee.velocityLimit - 17.3) < 1e-9, `knee vel=${knee.velocityLimit}`);
+    // pitch: min(URDF 26.2, motor-derived 19.44) = 19.44
+    assert.ok(Math.abs(pitch.velocityLimit - 19.4458) < 0.01, `pitch vel=${pitch.velocityLimit}`);
+    // saturation error uses the URDF peak torque of that group
+    const expectSat = 36 / knee.kp;
+    assert.ok(Math.abs(knee.actionScale.saturationError - expectSat) < 1e-9);
+});
+
 test('URDF wheel detection gates wheel checks, tuning and sizing', () => {
     assert.equal(hasWheel(model), false); // Lite3: no wheels
     const m20 = parseUrdf(readFileSync(new URL('../fixtures/engineering/M20.urdf', import.meta.url), 'utf8'));

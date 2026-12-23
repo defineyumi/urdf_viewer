@@ -29,7 +29,8 @@ cd /home/cjl/urdf_viewer/web
 1. 把含 `.urdf` 与网格文件的文件夹（或 URDF 文件）拖入窗口。
 2. 点击顶部工具栏「工程计算」打开面板。
 3. 模型加载后会自动套用该机型的预设站姿，并自动从 URDF
-   填充整机质量、L1/L2/L3、足端半径与当前站高。手动改过参数后可点「从 URDF 自动填充」重新对齐。
+   填充整机质量、L1/L2/L3、足端半径、当前站高，以及各关节组的关节侧峰值扭矩 `<limit effort>` 与
+   最高角速度 `<limit velocity>`。手动改过参数后可点「从 URDF 自动填充」重新对齐。
    若 URDF 不含轮（joint/link 名中没有 wheel/tire），参数区、RL 页、反推页与校核报告会自动隐藏轮模组相关内容。
 4. 在「电机 / 整机 / 整定 / 协议参数」里填厂家参数或整机要求；未知项留空即表示
    未提供，相关核验会跳过而不是用默认值顶替。状态自动存入 localStorage。
@@ -59,7 +60,10 @@ cd /home/cjl/urdf_viewer/web
   - 再填 `kd`：保留该 `kp`，并显示由 `kd/(2√(kp·J_total))` 得到的实际 ζ。
   其中 `J_total = J_rotor·N² + J_load(URDF 当前姿态)`，默认 ζ 取「整定」里的阻尼比。
 - `action_scale` 直接填经验值（默认 0.25 / 髋滚转 0.125，可配 `hip_reduction`、`clip_actions`），
-  结果表展示「每单位 action 力矩 = kp·action_scale」与「饱和误差 = tau_limit/kp」。
+  结果表展示「每单位 action 力矩 = kp·action_scale」与「饱和误差 = tau_limit/kp」；
+  饱和误差与速度上限优先采用 URDF 中各关节组的 `effort` / `velocity`（无则回退到参数区模组值）。
+- 若参数区未填「减速比」或「转子惯量」，`J_total` 仅按 URDF 连杆惯量 `J_load` 计算（相当于
+  `armature = 0`，与 Lite3 官方训练配置一致）；填入后自动加上 `J_rotor·N²`。
 - 软限位与奖励基准：`soft_dof_pos_limit`、`soft_torque_limit`、`base_height_target_normal`、
   `clearance_height_target`、`decimation`。
 - 生成可复制的训练配置片段，以及部署侧参考（CANMIT 协议量化后的 kp/kd 整型、

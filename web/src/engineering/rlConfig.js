@@ -130,22 +130,32 @@ export function buildRlConfig(options) {
         const hasOverride = Boolean(override && positive(override.kp) && positive(override.kd));
         const hasMotor = positive(mod.j_rotor) && positive(mod.N);
         const hasLoad = name in perGroup;
-        if (!hasMotor || !hasLoad) {
-            if (!hasOverride) {
-                if (name === '轮' && !hasLoad) continue; // wheel-less robots: not a warning
+        const fN = selected[name] ?? measuredFn(tuning, name);
+        const hasFnInput = fN !== null && positive(fN);
+        if (!hasOverride && !(hasMotor && hasLoad)) {
+            if (name === '轮' && !hasLoad) continue; // wheel-less robots: not a warning
+            if (!hasFnInput) {
+                warnings.push(`${name}：未指定 f_n，也未填 kp/kd`);
+            } else {
                 const miss = [];
                 if (!hasMotor) miss.push('转子惯量/减速比');
                 if (!hasLoad) miss.push('URDF 关节组');
                 warnings.push(`${name}：缺 ${miss.join('、')}，无法由 f_n 换算 Kp/Kd（可在 PD 表直接填 kp/kd）`);
-                continue;
             }
+            continue;
         }
         const arm = hasMotor ? armature(mod.j_rotor, mod.N) : null;
         const jLoad = hasLoad ? perGroup[name] : null;
-        const jTotal = arm !== null && jLoad !== null && jLoad !== undefined ? arm + jLoad : null;
-        const fN = selected[name] ?? measuredFn(tuning, name);
+        const overrideJ = override && positive(override.j_total) ? override.j_total : null;
+        const jTotal = arm !== null && jLoad !== null && jLoad !== undefined ? arm + jLoad : overrideJ;
         const lims = groupTorqueLimits(name, pkg);
-        const velLimit = groupVelocityLimit(name, pkg);
+        const uLim = options.groupLimits?.[name] || null;
+        const urdfTorque = uLim && positive(uLim.effort) ? uLim.effort : null;
+        const urdfVel = uLim && positive(uLim.velocity) ? uLim.velocity : null;
+        const torquePeak = urdfTorque !== null ? urdfTorque : lims.torquePeak;
+        const motorVel = groupVelocityLimit(name, pkg);
+        const velLimit = urdfVel !== null && motorVel !== null ? Math.min(urdfVel, motorVel)
+            : (urdfVel !== null ? urdfVel : motorVel);
         const jointNames = model ? jointsForGroup(name, model) : [];
         const [jLo, jHi] = lowerUpperForJoint(name, jointNames, model);
 
@@ -182,7 +192,7 @@ export function buildRlConfig(options) {
                 : (options.actionScale?.manualDefault ?? 0.25));
         const actionInfo = kp !== null ? deriveActionScale({
             lower: jLo, upper: jHi, kp,
-            torqueLimit: lims.torquePeak,
+            torqueLimit: torquePeak,
             mode: options.actionScale?.mode || 'manual',
             manual: actionManual,
             actionRange: options.actionScale?.actionRange ?? 1.0
@@ -206,7 +216,7 @@ export function buildRlConfig(options) {
             kd,
             kd_over_kp: (kp !== null && kd !== null) ? kd / kp : null,
             torqueCont: lims.torqueCont,
-            torquePeak: lims.torquePeak,
+            torquePeak,
             velocityLimit: velLimit,
             jointLimits: jLo !== null ? { lower: jLo, upper: jHi } : null,
             actionScale: actionInfo,

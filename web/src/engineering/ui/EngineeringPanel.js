@@ -410,18 +410,27 @@ export class EngineeringPanel {
 
     computeGroupJTotals() {
         const out = {};
+        const reasons = {};
         const inertia = this.computeInertia();
         const perGroup = inertia.perGroup || {};
         for (const g of GROUPS) {
-            const jLoad = perGroup[g];
-            if (jLoad === undefined || jLoad === null) continue;
             const mod = g === '轮' ? this.pkg.wheel : this.pkg.joint;
             const jr = positiveNum(mod.j_rotor);
             const N = positiveNum(mod.N);
-            if (jr === null || N === null) continue;
+            const jLoad = perGroup[g];
+            const miss = [];
+            if (!this.urdfModel) miss.push('尚未加载 URDF（缺 J_load）');
+            else if (jLoad === undefined || jLoad === null) miss.push('URDF 中未识别到该关节组');
+            if (jr === null) miss.push('参数区「转子惯量」');
+            if (N === null) miss.push('参数区「减速比」');
+            if (miss.length) {
+                reasons[g] = miss.join(' + ');
+                continue;
+            }
             const arm = jr * N * N;
             out[g] = { jTotal: arm + jLoad, arm, jLoad };
         }
+        this._groupJReasons = reasons;
         return out;
     }
 
@@ -430,32 +439,32 @@ export class EngineeringPanel {
         const zeta0 = numOrNull(this.pkg.tuning?.zeta) ?? 0.7;
         const jt = jTotals?.[group]?.jTotal ?? null;
         const twoPi = 2 * Math.PI;
-        if (st.source === 'kp' && positiveNum(st.kp) !== null) {
+        const hasFn = positiveNum(st.f_n) !== null;
+        const hasKp = positiveNum(st.kp) !== null;
+        const hasKd = positiveNum(st.kd) !== null;
+        if (st.source === 'kp' && hasKp) {
             const kp = Number(st.kp);
             const f_n = jt ? Math.sqrt(kp / jt) / twoPi : null;
-            const kd = jt ? 2 * zeta0 * Math.sqrt(kp * jt) : null;
-            return { source: 'kp', f_n, kp, kd, jTotal: jt, zeta: zeta0 };
+            const kd = jt ? 2 * zeta0 * Math.sqrt(kp * jt) : (hasKd ? Number(st.kd) : null);
+            const zeta = (jt && kd !== null) ? kd / (2 * Math.sqrt(kp * jt)) : null;
+            return { source: 'kp', f_n, kp, kd, jTotal: jt, zeta };
         }
-        if (st.source === 'kd' && positiveNum(st.kd) !== null) {
+        if (st.source === 'kd' && hasKd) {
             const kd = Number(st.kd);
-            let kp = positiveNum(st.kp);
-            if (kp === null && positiveNum(st.f_n) !== null && jt) {
-                kp = jt * (twoPi * st.f_n) ** 2;
-            }
-            if (kp === null && jt) {
-                kp = kd * kd / (4 * zeta0 * zeta0 * jt);
-            }
+            let kp = hasKp ? Number(st.kp) : null;
+            if (kp === null && hasFn && jt) kp = jt * (twoPi * st.f_n) ** 2;
+            if (kp === null && jt) kp = kd * kd / (4 * zeta0 * zeta0 * jt);
             const f_n = (kp !== null && jt) ? Math.sqrt(kp / jt) / twoPi : null;
-            const zeta = (kp !== null && jt) ? kd / (2 * Math.sqrt(kp * jt)) : zeta0;
+            const zeta = (kp !== null && jt) ? kd / (2 * Math.sqrt(kp * jt)) : null;
             return { source: 'kd', f_n, kp, kd, jTotal: jt, zeta };
         }
-        if (positiveNum(st.f_n) !== null) {
+        if (hasFn) {
             const f_n = Number(st.f_n);
             const kp = jt ? jt * (twoPi * f_n) ** 2 : null;
             const kd = jt ? 2 * zeta0 * jt * twoPi * f_n : null;
-            return { source: 'fn', f_n, kp, kd, jTotal: jt, zeta: zeta0 };
+            return { source: 'fn', f_n, kp, kd, jTotal: jt, zeta: jt ? zeta0 : null };
         }
-        return { source: st.source, f_n: null, kp: null, kd: null, jTotal: jt, zeta: zeta0 };
+        return { source: st.source, f_n: null, kp: null, kd: null, jTotal: jt, zeta: null };
     }
 
     onOptChanged(input) {
@@ -830,8 +839,16 @@ export class EngineeringPanel {
             `<tbody>${pdRows}</tbody></table></div>`;
         const cfg = this.computeRl();
         const rows = cfg ? rlSummaryRows(cfg).map(r => [r['关节组'], r['kp'], r['kd'], r['kd/kp'], r['f_n (Hz)'], r['J_total (kg·m²)'], r['action_scale'], r['饱和误差 (rad)'], r['每 action 力矩'], r['部署 kp/kd 整型']]) : [];
-        const warnHtml = cfg && cfg.warnings.length
-            ? `<div class="eng-warn">${cfg.warnings.map(w => esc(w)).join('<br>')}</div>` : '';
+        const reasons = this._groupJReasons || {};
+        const missingJ = rlGroups
+            .filter(g => reasons[g] && (resolved[g].source === 'fn' || (resolved[g].source && resolved[g].kp === null)))
+            .map(g => `${g}：${resolved[g].source === 'fn' ? 'f_n → kp/kd 换算需要 J_total，' : ''}${reasons[g]}`);
+        const cfgWarnings = [
+            ...(cfg?.warnings || []),
+            ...missingJ
+        ];
+        const warnHtml = cfgWarnings.length
+            ? `<div class="eng-warn">${cfgWarnings.map(w => esc(w)).join('<br>')}</div>` : '';
         const poseErr = cfg?.pose?.poseErrors?.length
             ? `<div class="eng-warn">${cfg.pose.poseErrors.map(e => esc(e)).join('<br>')}</div>` : '';
         const headers = ['关节组', 'kp', 'kd', 'kd/kp', 'f_n (Hz)', 'J_total (kg·m²)', 'action_scale', '饱和误差 (rad)', '每 action 力矩', '部署 kp/kd 整型'];
@@ -997,7 +1014,9 @@ export class EngineeringPanel {
         const jTotals = this.computeGroupJTotals();
         for (const g of GROUPS) {
             const r = this.resolveGroupPd(g, jTotals);
-            if (positiveNum(r.kp) !== null && positiveNum(r.kd) !== null) out[g] = Number(r.zeta.toFixed(4));
+            if (positiveNum(r.kp) !== null && positiveNum(r.kd) !== null && positiveNum(r.zeta) !== null) {
+                out[g] = Number(r.zeta.toFixed(4));
+            }
         }
         return out;
     }

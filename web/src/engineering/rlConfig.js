@@ -126,19 +126,23 @@ export function buildRlConfig(options) {
 
     for (const name of GROUP_ORDER) {
         const mod = name === '轮' ? pkg.wheel : pkg.joint;
+        const override = options.pdOverride?.[name];
+        const hasOverride = Boolean(override && positive(override.kp) && positive(override.kd));
         const hasMotor = positive(mod.j_rotor) && positive(mod.N);
         const hasLoad = name in perGroup;
         if (!hasMotor || !hasLoad) {
-            if (name === '轮' && !hasLoad) continue; // wheel-less robots: not a warning
-            const miss = [];
-            if (!hasMotor) miss.push('转子惯量/减速比');
-            if (!hasLoad) miss.push('URDF 关节组');
-            warnings.push(`${name}：缺 ${miss.join('、')}，跳过整定`);
-            continue;
+            if (!hasOverride) {
+                if (name === '轮' && !hasLoad) continue; // wheel-less robots: not a warning
+                const miss = [];
+                if (!hasMotor) miss.push('转子惯量/减速比');
+                if (!hasLoad) miss.push('URDF 关节组');
+                warnings.push(`${name}：缺 ${miss.join('、')}，无法由 f_n 换算 Kp/Kd（可在 PD 表直接填 kp/kd）`);
+                continue;
+            }
         }
-        const arm = armature(mod.j_rotor, mod.N);
-        const jLoad = perGroup[name];
-        const jTotal = arm + jLoad;
+        const arm = hasMotor ? armature(mod.j_rotor, mod.N) : null;
+        const jLoad = hasLoad ? perGroup[name] : null;
+        const jTotal = arm !== null && jLoad !== null && jLoad !== undefined ? arm + jLoad : null;
         const fN = selected[name] ?? measuredFn(tuning, name);
         const lims = groupTorqueLimits(name, pkg);
         const velLimit = groupVelocityLimit(name, pkg);
@@ -148,19 +152,27 @@ export function buildRlConfig(options) {
         let kp = null, kd = null, fActual = null, kdCrit = null;
         let zetaEff = zeta;
         let fNDisplay = fN;
-        const override = options.pdOverride?.[name];
-        if (override && positive(override.kp) && positive(override.kd)) {
+        if (hasOverride) {
             // direct PD input: kp is the anchor, kd is taken as given
             kp = override.kp; kd = override.kd;
-            const back = solveBandwidth(jTotal, kp);
-            fActual = back.fN; kdCrit = back.kdCrit;
-            fNDisplay = positive(override.f_n) ? override.f_n : fActual;
-            zetaEff = kd / (2 * Math.sqrt(kp * jTotal));
+            if (jTotal !== null) {
+                const back = solveBandwidth(jTotal, kp);
+                fActual = back.fN; kdCrit = back.kdCrit;
+                fNDisplay = positive(override.f_n) ? override.f_n : fActual;
+                zetaEff = kd / (2 * Math.sqrt(kp * jTotal));
+            } else {
+                fNDisplay = positive(override.f_n) ? override.f_n : null;
+                zetaEff = positive(override.zeta) ? override.zeta : null;
+            }
         } else if (fN !== null && positive(fN)) {
-            const res = computeKpKd(jTotal, fN, zeta);
-            kp = res.kp; kd = res.kd;
-            const back = solveBandwidth(jTotal, kp);
-            fActual = back.fN; kdCrit = back.kdCrit;
+            if (jTotal === null) {
+                warnings.push(`${name}：缺少 J_total，无法由 f_n 换算 Kp/Kd`);
+            } else {
+                const res = computeKpKd(jTotal, fN, zeta);
+                kp = res.kp; kd = res.kd;
+                const back = solveBandwidth(jTotal, kp);
+                fActual = back.fN; kdCrit = back.kdCrit;
+            }
         } else {
             warnings.push(`${name}：未指定目标带宽 f_n，无法计算 Kp/Kd`);
         }
@@ -182,7 +194,7 @@ export function buildRlConfig(options) {
         groups.push({
             name,
             jointNames,
-            N: mod.N,
+            N: mod.N ?? null,
             arm,
             j_load: jLoad,
             j_total: jTotal,
@@ -192,7 +204,7 @@ export function buildRlConfig(options) {
             kd_crit: kdCrit,
             kp,
             kd,
-            kd_over_kp: kp ? kd / kp : null,
+            kd_over_kp: (kp !== null && kd !== null) ? kd / kp : null,
             torqueCont: lims.torqueCont,
             torquePeak: lims.torquePeak,
             velocityLimit: velLimit,
@@ -407,7 +419,7 @@ export function rlSummaryRows(cfg) {
         'kd': g.kd !== null ? g.kd.toFixed(3) : '—',
         'kd/kp': g.kd_over_kp !== null ? g.kd_over_kp.toFixed(4) : '—',
         'f_n (Hz)': g.f_n !== null ? g.f_n.toFixed(2) : '—',
-        'J_total (kg·m²)': g.j_total.toFixed(5),
+        'J_total (kg·m²)': g.j_total !== null && g.j_total !== undefined ? g.j_total.toFixed(5) : '—',
         'action_scale': g.actionScale ? g.actionScale.value.toFixed(4) : '—',
         '饱和误差 (rad)': g.actionScale?.saturationError != null ? g.actionScale.saturationError.toFixed(3) : '—',
         '每 action 力矩': g.actionScale?.torquePerAction != null ? g.actionScale.torquePerAction.toFixed(2) : '—',

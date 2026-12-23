@@ -191,6 +191,30 @@ test('buildRlConfig supports direct kp/kd input (override) and derives f_n / zet
     assert.ok(cfg.snippet.includes("'膝': 30"));
 });
 
+test('buildRlConfig accepts direct kp/kd even without URDF J_load or motor params', () => {
+    const pkg = lite3Package();
+    pkg.joint.j_rotor = null;
+    pkg.joint.N = null;
+    const cfg = buildRlConfig({
+        package: pkg,
+        model: null,
+        perGroup: {},
+        targetHeight: null,
+        pdOverride: { '膝': { kp: 30, kd: 1 } }
+    });
+    const knee = cfg.groups.find(g => g.name === '膝');
+    assert.ok(knee, 'knee group should be emitted for direct PD input');
+    assert.equal(knee.kp, 30);
+    assert.equal(knee.kd, 1);
+    assert.equal(knee.j_total, null);
+    assert.equal(knee.f_n, null);
+    assert.ok(cfg.snippet.includes("stiffness = {'膝': 30}"));
+    assert.ok(cfg.snippet.includes("damping = {'膝': 1}"));
+    // f_n-only input without J_total must warn instead of silently producing nothing
+    const cfg2 = buildRlConfig({ package: pkg, model: null, perGroup: {}, targetHeight: null, selectBandwidth: { '髋俯仰': 8 } });
+    assert.ok(cfg2.warnings.some(w => w.includes('J_total') || w.includes('缺')));
+});
+
 test('URDF wheel detection gates wheel checks, tuning and sizing', () => {
     assert.equal(hasWheel(model), false); // Lite3: no wheels
     const m20 = parseUrdf(readFileSync(new URL('../fixtures/engineering/M20.urdf', import.meta.url), 'utf8'));

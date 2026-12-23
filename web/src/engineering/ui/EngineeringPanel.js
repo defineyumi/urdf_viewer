@@ -420,7 +420,11 @@ export class EngineeringPanel {
             const jLoad = perGroup[g];
             const miss = [];
             if (!this.urdfModel) miss.push('尚未加载 URDF（缺 J_load）');
-            else if (jLoad === undefined || jLoad === null) miss.push('URDF 中未识别到该关节组');
+            else if (inertia.perGroup === null || inertia.perGroup === undefined) {
+                miss.push(`J_load 计算失败（${inertia.message || '未知原因'}）`);
+            } else if (jLoad === undefined || jLoad === null) {
+                miss.push('URDF 中未识别到该关节组（关节名需含 hip/knee 等关键词）');
+            }
             if (jr === null) miss.push('参数区「转子惯量」');
             if (N === null) miss.push('参数区「减速比」');
             if (miss.length) {
@@ -823,10 +827,12 @@ export class EngineeringPanel {
         const jTotals = this.computeGroupJTotals();
         const resolved = {};
         for (const g of rlGroups) resolved[g] = this.resolveGroupPd(g, jTotals);
+        const reasonsEarly = this._groupJReasons || {};
         const pdRows = rlGroups.map(g => {
             const r = resolved[g];
+            const needJ = reasonsEarly[g] && r.source === 'fn';
             const cell = (field, step, val, digits) => `<td><input type="number" step="${step}" data-pd="${g}.${field}" ` +
-                `value="${val !== null && val !== undefined ? fmt(val, digits) : ''}" placeholder="—"></td>`;
+                `value="${val !== null && val !== undefined ? fmt(val, digits) : ''}" placeholder="${needJ ? '需J_total' : '—'}"></td>`;
             return `<tr><td>${g}</td>` +
                 cell('f_n', 0.5, r.f_n, 3) +
                 cell('kp', 0.5, r.kp, 2) +
@@ -841,12 +847,15 @@ export class EngineeringPanel {
         const rows = cfg ? rlSummaryRows(cfg).map(r => [r['关节组'], r['kp'], r['kd'], r['kd/kp'], r['f_n (Hz)'], r['J_total (kg·m²)'], r['action_scale'], r['饱和误差 (rad)'], r['每 action 力矩'], r['部署 kp/kd 整型']]) : [];
         const reasons = this._groupJReasons || {};
         const missingJ = rlGroups
-            .filter(g => reasons[g] && (resolved[g].source === 'fn' || (resolved[g].source && resolved[g].kp === null)))
-            .map(g => `${g}：${resolved[g].source === 'fn' ? 'f_n → kp/kd 换算需要 J_total，' : ''}${reasons[g]}`);
-        const cfgWarnings = [
-            ...(cfg?.warnings || []),
-            ...missingJ
-        ];
+            .filter(g => reasons[g] && resolved[g].source === 'fn')
+            .map(g => `${g}：由 f_n 算 kp/kd 需要 J_total，${reasons[g]}`);
+        const missingGroups = rlGroups.filter(g => reasons[g] && resolved[g].source === 'fn');
+        const cfgWarnings = (cfg?.warnings || []).filter(w => {
+            if (missingGroups.some(g => w.startsWith(`${g}：`))) return false;
+            return true;
+        });
+        const inlineJHint = missingJ.length
+            ? `<div class="eng-warn">${missingJ.map(w => esc(w)).join('<br>')}；也可直接在 kp/kd 列填已有值</div>` : '';
         const warnHtml = cfgWarnings.length
             ? `<div class="eng-warn">${cfgWarnings.map(w => esc(w)).join('<br>')}</div>` : '';
         const poseErr = cfg?.pose?.poseErrors?.length
@@ -856,6 +865,7 @@ export class EngineeringPanel {
         <div class="eng-sec">
             <h4>计算输入（PD / 目标带宽，二选一填写）</h4>
             ${pdTable}
+            ${inlineJHint}
             <div class="eng-row">
                 <label>手动值（${this.showWheelModule() ? '髋俯仰/膝/轮' : '髋俯仰/膝'}） <input type="number" step="0.01" data-opt="manualDefault" value="${this.opts.manualDefault ?? ''}"></label>
                 <label>手动值（髋滚转） <input type="number" step="0.01" data-opt="hipRollManual" value="${this.opts.hipRollManual ?? ''}"></label>
